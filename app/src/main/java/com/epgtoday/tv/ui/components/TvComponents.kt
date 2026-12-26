@@ -33,9 +33,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -44,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.epgtoday.tv.model.ProgramAiring
 import com.epgtoday.tv.model.RecommendedProgram
@@ -217,7 +223,7 @@ fun ProgramCard(
                     )
                 }
 
-                // Channel pill (top-left)
+                // Top badges row: Channel pill (left, ellipsized before colliding) + Rating pill (right)
                 val channelBadgeText = if (distinctChannels.size > 1) {
                     "${program.channelName} +${distinctChannels.size - 1} ch"
                 } else {
@@ -226,72 +232,85 @@ fun ProgramCard(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.55f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Tv,
-                        contentDescription = null,
-                        tint = TvPalette.Accent,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = channelBadgeText,
-                        color = TvPalette.TextPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                // Rating pill (top-right): shows IMDb & Rotten Tomatoes when enriched, or EPG star rating
-                if (program.imdbRating != null || program.rottenTomatoesScore != null || program.rating != null) {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
+                            .weight(1f, fill = false)
+                            .padding(end = 6.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (program.imdbRating != null || program.rottenTomatoesScore != null) {
-                            program.imdbRating?.let { imdb ->
-                                Text(
-                                    text = "IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)}",
-                                    color = TvPalette.Gold,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            program.rottenTomatoesScore?.let { rt ->
-                                Text(
-                                    text = "\uD83C\uDF45 $rt%",
-                                    color = if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        } else {
-                            program.rating?.let { rating ->
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = null,
-                                    tint = TvPalette.Gold,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = String.format(java.util.Locale.US, "%.1f", rating),
-                                    color = TvPalette.Gold,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        Icon(
+                            imageVector = Icons.Default.Tv,
+                            contentDescription = null,
+                            tint = TvPalette.Accent,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = channelBadgeText,
+                            color = TvPalette.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Rating pill (top-right): shows IMDb & Rotten Tomatoes when enriched, or EPG star rating
+                    if (program.imdbRating != null || program.rottenTomatoesScore != null || program.rating != null) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            if (program.imdbRating != null || program.rottenTomatoesScore != null) {
+                                program.imdbRating?.let { imdb ->
+                                    Text(
+                                        text = "IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)}",
+                                        color = TvPalette.Gold,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                program.rottenTomatoesScore?.let { rt ->
+                                    Text(
+                                        text = "\uD83C\uDF45 $rt%",
+                                        color = if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else {
+                                program.rating?.let { rating ->
+                                    Icon(
+                                        imageVector = Icons.Default.Star,
+                                        contentDescription = null,
+                                        tint = TvPalette.Gold,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = String.format(java.util.Locale.US, "%.1f", rating),
+                                        color = TvPalette.Gold,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -589,7 +608,20 @@ fun ProgramDetailOverlay(
     val gradient = genreGradient(program.genres, program.title)
     val airings = program.allAirings
     val distinctChannels = program.distinctChannelNames
+    val primaryActionFocusRequester = remember { FocusRequester() }
 
+    LaunchedEffect(program.id) {
+        runCatching { primaryActionFocusRequester.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -645,7 +677,7 @@ fun ProgramDetailOverlay(
                     Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
                     if (!adaptive.isCompactPhone) {
                         Spacer(Modifier.width(6.dp))
-                        Text("Close")
+                        Text("Close", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -797,6 +829,7 @@ fun ProgramDetailOverlay(
             ) {
                 UniversalPrimaryButton(
                     onClick = onToggleBookmark,
+                    modifier = Modifier.focusRequester(primaryActionFocusRequester),
                     containerColor = if (recommended.isBookmarked) TvPalette.Gold else TvPalette.Accent,
                     contentColor = Color(0xFF041421)
                 ) {
@@ -808,7 +841,9 @@ fun ProgramDetailOverlay(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (recommended.isBookmarked) "Remove from Watchlist" else "Add to Watchlist",
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -820,15 +855,16 @@ fun ProgramDetailOverlay(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Open TiviMate")
+                        Text("Open TiviMate", maxLines = 1, softWrap = false)
                     }
                 }
 
                 UniversalOutlinedButton(onClick = onClose) {
-                    Text("Back to Guide")
+                    Text("Back to Guide", maxLines = 1, softWrap = false)
                 }
             }
         }
+    }
     }
 }
 

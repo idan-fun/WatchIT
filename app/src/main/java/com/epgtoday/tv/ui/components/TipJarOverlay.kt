@@ -29,9 +29,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -39,6 +43,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.epgtoday.tv.billing.TipCatalog
 import com.epgtoday.tv.billing.TipOption
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
@@ -55,7 +61,20 @@ fun TipJarOverlay(
 ) {
     val context = LocalContext.current
     val adaptive = LocalAdaptiveLayout.current
+    val initialFocusRequester = remember { FocusRequester() }
 
+    LaunchedEffect(Unit) {
+        runCatching { initialFocusRequester.requestFocus() }
+    }
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true
+        )
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -65,16 +84,16 @@ fun TipJarOverlay(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth(if (adaptive.isCompactPhone) 0.98f else 0.62f)
+                .fillMaxWidth(if (adaptive.isCompactPhone) 0.98f else 0.72f)
                 .clip(RoundedCornerShape(20.dp))
                 .background(
                     Brush.verticalGradient(
                         listOf(Color(0xFF17253D), TvPalette.Surface)
                     )
                 )
-                .padding(if (adaptive.isCompactPhone) 18.dp else 26.dp)
+                .padding(if (adaptive.isCompactPhone) 18.dp else 22.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -82,6 +101,9 @@ fun TipJarOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -94,7 +116,7 @@ fun TipJarOverlay(
                     Text(
                         text = "Buy Me a Tea",
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = if (adaptive.isCompactPhone) 21.sp else 25.sp
+                            fontSize = if (adaptive.isCompactPhone) 21.sp else 24.sp
                         )
                     )
                 }
@@ -103,7 +125,7 @@ fun TipJarOverlay(
                     Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
                     if (!adaptive.isCompactPhone) {
                         Spacer(Modifier.width(6.dp))
-                        Text("Close")
+                        Text("Close", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -119,7 +141,7 @@ fun TipJarOverlay(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
                     .background(TvPalette.Canvas.copy(alpha = 0.8f))
-                    .padding(vertical = 10.dp, horizontal = 14.dp),
+                    .padding(vertical = 8.dp, horizontal = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -131,15 +153,41 @@ fun TipJarOverlay(
                 )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TipCatalog.options.forEach { option ->
-                    TipOptionCard(
-                        option = option,
-                        onClick = {
-                            onClose()
-                            openExternalTipUrl(context, option.url)
+            if (adaptive.isCompactPhone) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TipCatalog.options.forEach { option ->
+                        TipOptionCard(
+                            option = option,
+                            onClick = {
+                                onClose()
+                                openExternalTipUrl(context, option.url)
+                            }
+                        )
+                    }
+                }
+            } else {
+                // 2x2 grid on TV / tablets so every option plus Copy Link & Close fit cleanly inside 1080p TV height
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TipCatalog.options.chunked(2).forEach { rowOptions ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowOptions.forEach { option ->
+                                TipOptionCard(
+                                    option = option,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        onClose()
+                                        openExternalTipUrl(context, option.url)
+                                    }
+                                )
+                            }
+                            if (rowOptions.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
-                    )
+                    }
                 }
             }
 
@@ -154,29 +202,32 @@ fun TipJarOverlay(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 UniversalPrimaryButton(
-                    onClick = { copyTipLink(context, TipCatalog.PAYPAL_BASE_URL) }
+                    onClick = { copyTipLink(context, TipCatalog.PAYPAL_BASE_URL) },
+                    modifier = Modifier.focusRequester(initialFocusRequester)
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Copy Link", fontWeight = FontWeight.Bold)
+                    Text("Copy Link", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                 }
 
                 UniversalOutlinedButton(onClick = onClose) {
-                    Text("Close")
+                    Text("Close", maxLines = 1, softWrap = false)
                 }
             }
         }
+    }
     }
 }
 
 @Composable
 private fun TipOptionCard(
     option: TipOption,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     UniversalClickableSurface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         containerColor = TvPalette.SurfaceElevated,
         focusedContainerColor = TvPalette.SurfaceHighlight,

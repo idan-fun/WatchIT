@@ -22,18 +22,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.epgtoday.tv.R
 import com.epgtoday.tv.model.RecommendedProgram
-import com.epgtoday.tv.model.SortOption
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
 import com.epgtoday.tv.ui.MainUiState
 import com.epgtoday.tv.ui.components.HeroSpotlightBanner
 import com.epgtoday.tv.ui.components.ProgramCard
-import com.epgtoday.tv.ui.components.TvSelectableChip
 import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.theme.TvPalette
 import java.time.Instant
@@ -41,14 +39,13 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val HEADER_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d • HH:mm")
+private const val MAX_HOME_FILTERED_SHELF_ITEMS = 24
 
 @Composable
 fun HomeScreen(
     state: MainUiState,
     onSelectProgram: (RecommendedProgram) -> Unit,
     onToggleBookmark: (String) -> Unit,
-    onSelectSort: (SortOption) -> Unit,
-    onOpenBrowseFilters: () -> Unit,
     onOpenSources: () -> Unit,
     onOpenTipJar: () -> Unit
 ) {
@@ -65,8 +62,15 @@ fun HomeScreen(
     ) {
         item {
             if (adaptive.isCompactPhone) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -74,13 +78,15 @@ fun HomeScreen(
                             painter = painterResource(id = R.drawable.watchit_logo),
                             contentDescription = "WatchIT logo",
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(44.dp)
                                 .clip(RoundedCornerShape(12.dp))
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = "WatchIT — Today",
-                                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 21.sp)
+                                style = MaterialTheme.typography.headlineMedium.copy(fontSize = 20.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "$localNowText (${state.localZoneId.id})\n${state.bundle.totalTodayCount} programs • ${state.totalChannels} channels",
@@ -90,77 +96,24 @@ fun HomeScreen(
                             )
                         }
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            UniversalOutlinedButton(onClick = onOpenBrowseFilters) {
-                                val badge = if (activeFilterCount > 0) " ($activeFilterCount)" else ""
-                                Text("Filters$badge")
-                            }
-                        }
-                        item {
-                            UniversalOutlinedButton(onClick = onOpenSources) {
-                                val enabledCount = state.sources.count { it.enabled }
-                                Text("EPG Links ($enabledCount)")
-                            }
-                        }
-                        item {
-                            UniversalOutlinedButton(onClick = onOpenTipJar) {
-                                Text("\uD83C\uDF75 Buy Me a Tea")
-                            }
-                        }
+                    UniversalOutlinedButton(onClick = onOpenTipJar) {
+                        Text("\uD83C\uDF75 Tea", maxLines = 1, softWrap = false)
                     }
                 }
             } else {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "What to Watch Today",
-                            style = MaterialTheme.typography.headlineMedium
-                        )
-                        Text(
-                            text = "$localNowText (${state.localZoneId.id})  •  ${state.bundle.totalTodayCount} programs across ${state.totalChannels} channels",
-                            color = TvPalette.TextMuted,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        UniversalOutlinedButton(onClick = onOpenBrowseFilters) {
-                            val badge = if (activeFilterCount > 0) " ($activeFilterCount active)" else ""
-                            Text("Filter & Sort$badge")
-                        }
-                        UniversalOutlinedButton(onClick = onOpenSources) {
-                            val enabledCount = state.sources.count { it.enabled }
-                            Text("EPG Links ($enabledCount)")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Sort:",
-                    color = TvPalette.TextMuted,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(SortOption.entries) { option ->
-                        TvSelectableChip(
-                            label = option.shortLabel,
-                            selected = state.filterState.sortOption == option,
-                            onClick = { onSelectSort(option) }
-                        )
-                    }
+                    Text(
+                        text = "What to Watch Today",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                    Text(
+                        text = "$localNowText (${state.localZoneId.id})  •  ${state.bundle.totalTodayCount} programs across ${state.totalChannels} channels",
+                        color = TvPalette.TextMuted,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }
@@ -197,7 +150,7 @@ fun HomeScreen(
                         color = TvPalette.TextMuted
                     )
                     UniversalOutlinedButton(onClick = onOpenSources) {
-                        Text("Open EPG Links")
+                        Text("Open EPG Links", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -219,13 +172,12 @@ fun HomeScreen(
             }
         }
 
-        if (state.bundle.filteredAndSorted.isNotEmpty() &&
-            (activeFilterCount > 0 || state.filterState.sortOption != SortOption.RECOMMENDED)
-        ) {
+        if (state.bundle.filteredAndSorted.isNotEmpty() && activeFilterCount > 0) {
             item {
+                val shelfItems = state.bundle.filteredAndSorted.take(MAX_HOME_FILTERED_SHELF_ITEMS)
                 ProgramShelf(
                     title = "Your Filtered Picks — ${state.filterState.sortOption.label} (${state.bundle.filteredAndSorted.size})",
-                    programs = state.bundle.filteredAndSorted,
+                    programs = shelfItems,
                     now = state.now,
                     zoneId = state.localZoneId,
                     cardWidth = adaptive.shelfCardWidth,

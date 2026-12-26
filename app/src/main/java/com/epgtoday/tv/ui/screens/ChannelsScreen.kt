@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -64,7 +63,6 @@ import java.time.format.DateTimeFormatter
 private val TIMELINE_CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 private const val MAX_VISIBLE_CHANNEL_PICKER_ITEMS = 80
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChannelsScreen(
     state: MainUiState,
@@ -77,6 +75,7 @@ fun ChannelsScreen(
 ) {
     val adaptive = LocalAdaptiveLayout.current
     val localClock = TIMELINE_CLOCK_FMT.format(state.now.atZone(state.localZoneId))
+    val hasSearchQuery = state.channelSearchQuery.isNotBlank()
 
     val channelsByKey = remember(state.availableChannels) {
         state.availableChannels.associateBy { it.channelKey }
@@ -92,6 +91,7 @@ fun ChannelsScreen(
         val q = state.channelSearchQuery.trim().lowercase()
         if (q.isEmpty()) {
             state.availableChannels
+                .sortedByDescending { (if (it.currentProgramTitle != null) 1000 else 0) + it.upcomingCount }
         } else {
             val prefixMatches = ArrayList<ChannelOption>()
             val containsMatches = ArrayList<ChannelOption>()
@@ -113,6 +113,10 @@ fun ChannelsScreen(
     val mergedDuplicatesSaved = remember(state.availableChannels) {
         state.availableChannels.sumOf { (it.mergedVariants - 1).coerceAtLeast(0) }
     }
+
+    // Show the channel picker list only when actively searching OR when no channels are selected yet
+    // so there is never a redundant channel dump sitting between the search bar and the timelines.
+    val showPickerRow = hasSearchQuery || selectedChannels.isEmpty()
 
     LazyColumn(
         modifier = Modifier
@@ -140,7 +144,11 @@ fun ChannelsScreen(
                     )
                     if (state.selectedChannelKeys.isNotEmpty()) {
                         UniversalOutlinedButton(onClick = onClearSelectedChannels) {
-                            Text("Clear Selected (${state.selectedChannelKeys.size})")
+                            Text(
+                                text = "Clear Selected (${state.selectedChannelKeys.size})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -150,7 +158,12 @@ fun ChannelsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             text = "Channels Timeline",
                             style = MaterialTheme.typography.headlineMedium
@@ -169,7 +182,11 @@ fun ChannelsScreen(
 
                     if (state.selectedChannelKeys.isNotEmpty()) {
                         UniversalOutlinedButton(onClick = onClearSelectedChannels) {
-                            Text("Clear Selected (${state.selectedChannelKeys.size})")
+                            Text(
+                                text = "Clear Selected (${state.selectedChannelKeys.size})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -204,7 +221,7 @@ fun ChannelsScreen(
                         },
                         label = {
                             Text(
-                                "Type channel name to filter & select multiple...",
+                                "Type channel name to search & select...",
                                 color = TvPalette.TextMuted
                             )
                         },
@@ -226,7 +243,7 @@ fun ChannelsScreen(
                             )
                             if (!adaptive.isCompactPhone) {
                                 Spacer(Modifier.width(6.dp))
-                                Text("Clear")
+                                Text("Clear", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -255,49 +272,51 @@ fun ChannelsScreen(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val pickerHeader = if (state.channelSearchQuery.isBlank()) {
-                        "SELECT CHANNELS (${state.availableChannels.size} UNIQUE)"
-                    } else {
-                        "MATCHING CHANNELS (${filteredChannels.size})"
-                    }
-                    Text(
-                        text = pickerHeader,
-                        color = TvPalette.TextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-
-                    if (visiblePickerChannels.isEmpty()) {
+                if (showPickerRow) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val pickerHeader = if (hasSearchQuery) {
+                            "MATCHING CHANNELS (${filteredChannels.size})"
+                        } else {
+                            "SELECT CHANNELS (${state.availableChannels.size} UNIQUE)"
+                        }
                         Text(
-                            text = if (state.availableChannels.isEmpty()) {
-                                "No channels loaded yet. Add or sync an XMLTV EPG feed."
-                            } else {
-                                "No channels match \"${state.channelSearchQuery}\"."
-                            },
+                            text = pickerHeader,
                             color = TvPalette.TextMuted,
-                            fontSize = 13.sp
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
                         )
-                    } else {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(
-                                items = visiblePickerChannels,
-                                key = { "pick_${it.channelKey}" }
-                            ) { channel ->
-                                val isSelected = channel.channelKey in state.selectedChannelKeys
-                                TvSelectableChip(
-                                    label = "${channel.displayName} (${channel.upcomingCount})",
-                                    selected = isSelected,
-                                    onClick = { onToggleChannel(channel.channelKey) }
+
+                        if (visiblePickerChannels.isEmpty()) {
+                            Text(
+                                text = if (state.availableChannels.isEmpty()) {
+                                    "No channels loaded yet. Add or sync an XMLTV EPG feed."
+                                } else {
+                                    "No channels match \"${state.channelSearchQuery}\"."
+                                },
+                                color = TvPalette.TextMuted,
+                                fontSize = 13.sp
+                            )
+                        } else {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(
+                                    items = visiblePickerChannels,
+                                    key = { "pick_${it.channelKey}" }
+                                ) { channel ->
+                                    val isSelected = channel.channelKey in state.selectedChannelKeys
+                                    TvSelectableChip(
+                                        label = "${channel.displayName} (${channel.upcomingCount})",
+                                        selected = isSelected,
+                                        onClick = { onToggleChannel(channel.channelKey) }
+                                    )
+                                }
+                            }
+                            if (filteredChannels.size > MAX_VISIBLE_CHANNEL_PICKER_ITEMS) {
+                                Text(
+                                    text = "Showing top $MAX_VISIBLE_CHANNEL_PICKER_ITEMS of ${filteredChannels.size} deduplicated channels — keep typing to narrow down.",
+                                    color = TvPalette.TextMuted,
+                                    fontSize = 11.sp
                                 )
                             }
-                        }
-                        if (filteredChannels.size > MAX_VISIBLE_CHANNEL_PICKER_ITEMS) {
-                            Text(
-                                text = "Showing first $MAX_VISIBLE_CHANNEL_PICKER_ITEMS of ${filteredChannels.size} deduplicated channels — keep typing to narrow down.",
-                                color = TvPalette.TextMuted,
-                                fontSize = 11.sp
-                            )
                         }
                     }
                 }
@@ -307,54 +326,16 @@ fun ChannelsScreen(
         // Timeline Results
         if (state.channelTimelines.isEmpty()) {
             item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(TvPalette.Surface)
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = if (state.selectedChannelKeys.isEmpty()) {
-                            "Choose channels above to view their upcoming timeline"
-                        } else {
-                            "No upcoming shows found for the selected channels"
-                        },
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Select one or multiple channels using the search box above. Duplicate channel variants (HD / FHD / 4K / SD) are automatically merged into one clean timeline per channel.",
-                        color = TvPalette.TextMuted,
-                        fontSize = 13.sp
-                    )
-
-                    val quickSuggestions = remember(state.availableChannels) {
-                        state.availableChannels
-                            .sortedByDescending { (if (it.currentProgramTitle != null) 1000 else 0) + it.upcomingCount }
-                            .take(8)
-                    }
-                    if (state.selectedChannelKeys.isEmpty() && quickSuggestions.isNotEmpty()) {
-                        Text(
-                            text = "QUICK PICK LIVE CHANNELS",
-                            color = TvPalette.Accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickSuggestions.forEach { channel ->
-                                TvSelectableChip(
-                                    label = channel.displayName,
-                                    selected = false,
-                                    onClick = { onToggleChannel(channel.channelKey) }
-                                )
-                            }
-                        }
-                    }
-                }
+                Text(
+                    text = if (state.selectedChannelKeys.isEmpty()) {
+                        "Select one or more channels above to see their chronological lineup of live and upcoming shows."
+                    } else {
+                        "No upcoming shows found for the selected channels."
+                    },
+                    color = TvPalette.TextMuted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
             }
         } else {
             item {
@@ -485,7 +466,12 @@ private fun ChannelTimelineRowCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(4.dp))
-                        Text(if (adaptive.isCompactPhone) "TiviMate" else "Open TiviMate", fontSize = 12.sp)
+                        Text(
+                            text = if (adaptive.isCompactPhone) "TiviMate" else "Open TiviMate",
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
                 UniversalOutlinedButton(onClick = onRemoveChannel) {
@@ -524,7 +510,7 @@ private fun TimelineShowTile(
     recommended: RecommendedProgram,
     now: Instant,
     zoneId: ZoneId,
-    tileWidth: androidx.compose.ui.unit.Dp,
+    tileWidth: Dp,
     onClick: () -> Unit
 ) {
     val program = recommended.program
@@ -551,7 +537,6 @@ private fun TimelineShowTile(
         focusedScale = 1.03f
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Live progress bar across top edge if currently broadcasting
             if (isLive) {
                 Box(
                     modifier = Modifier
@@ -574,7 +559,6 @@ private fun TimelineShowTile(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top Timeline Node & Time Range
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -620,7 +604,6 @@ private fun TimelineShowTile(
                         }
                     }
 
-                    // Show Title & Subtitle
                     Text(
                         text = program.title,
                         style = MaterialTheme.typography.titleMedium.copy(
@@ -642,7 +625,6 @@ private fun TimelineShowTile(
                     }
                 }
 
-                // Bottom row: Genre + IMDb/RT/Star rating + Bookmark
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

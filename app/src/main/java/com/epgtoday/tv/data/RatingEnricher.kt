@@ -86,8 +86,18 @@ class RatingEnricher(
 
         var anyChanged = false
         val updated = ArrayList<TvProgram>(programs.size)
+        val titleQueryCache = HashMap<String, CleanedTitleQuery?>(minOf(programs.size, 1024))
         for (p in programs) {
-            val enriched = applyRatingIfUnrated(p, nowMillis)
+            if (p.rating != null) {
+                updated.add(p)
+                continue
+            }
+            val lookupKey = "${p.title}|${p.releaseYear ?: ""}"
+            val query = titleQueryCache.getOrPut(lookupKey) {
+                cleanTitleForLookup(p.title, p.releaseYear)
+            }
+            val cached = query?.let { cache[it.cacheKey] }?.takeIf { it.hasAnyScore && !isExpired(it, nowMillis) }
+            val enriched = if (cached != null) applyExternalRating(p, cached) else p
             if (enriched !== p) anyChanged = true
             updated.add(enriched)
         }
@@ -542,6 +552,7 @@ class RatingEnricher(
         private val REGEX_EPISODE_SUFFIX = Regex("(?i)\\s*(?:[-–|]\\s*)?(?:S\\d{1,2}\\s*E\\d{1,3}|Season\\s+\\d+|Ep(?:isode)?\\.?\\s*\\d+).*$")
         private val REGEX_SPORTS_MATCH = Regex("(?i)\\b(?:vs\\.?|v\\.)\\b")
         private val REGEX_NON_ALNUM = Regex("[^\\p{L}\\p{Nd}]+")
+        private val REGEX_COMBINING_MARKS = Regex("\\p{InCombiningDiacriticalMarks}+")
         private val REGEX_YEAR_DIGITS = Regex("(19\\d{2}|20\\d{2})")
         private val REGEX_PERCENT = Regex("(\\d{1,3})\\s*%")
         private val REGEX_FRACTION = Regex("(\\d{1,2}(?:\\.\\d+)?)\\s*/\\s*10")
@@ -623,7 +634,7 @@ class RatingEnricher(
 
         internal fun normalizeForMatch(raw: String): String {
             val decomposed = Normalizer.normalize(raw, Normalizer.Form.NFD)
-                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+                .replace(REGEX_COMBINING_MARKS, "")
             return decomposed.lowercase()
                 .replace("&", " and ")
                 .replace(REGEX_NON_ALNUM, " ")

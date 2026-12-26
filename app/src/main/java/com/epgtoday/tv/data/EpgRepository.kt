@@ -583,7 +583,7 @@ class EpgRepository(
     }
 
     companion object {
-        private const val SNAPSHOT_EMIT_INTERVAL_MS = 450L
+        private const val SNAPSHOT_EMIT_INTERVAL_MS = 750L
 
         private val USER_AGENTS = listOf(
             "Mozilla/5.0 (Linux; Android 14; Google TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",

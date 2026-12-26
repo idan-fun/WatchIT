@@ -140,18 +140,23 @@ fun SourcesScreen(
                         color = TvPalette.TextMuted,
                         fontSize = 12.sp
                     )
-                    if (state.isSyncing) {
-                        UniversalOutlinedButton(onClick = onCancelSync) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop Sync", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        UniversalPrimaryButton(onClick = onRefreshAll) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Refresh All Feeds", fontWeight = FontWeight.Bold)
-                        }
+                    UniversalPrimaryButton(
+                        onClick = if (state.isSyncing) onCancelSync else onRefreshAll,
+                        containerColor = if (state.isSyncing) TvPalette.SurfaceElevated else TvPalette.Accent,
+                        contentColor = if (state.isSyncing) TvPalette.TextPrimary else androidx.compose.ui.graphics.Color(0xFF041421)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isSyncing) Icons.Default.Close else Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (state.isSyncing) "Stop Sync" else "Refresh All Feeds",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             } else {
@@ -160,7 +165,12 @@ fun SourcesScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             text = "EPG Links Manager",
                             style = MaterialTheme.typography.headlineMedium
@@ -172,18 +182,23 @@ fun SourcesScreen(
                         )
                     }
 
-                    if (state.isSyncing) {
-                        UniversalOutlinedButton(onClick = onCancelSync) {
-                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop Sync", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        UniversalPrimaryButton(onClick = onRefreshAll) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Refresh All Feeds", fontWeight = FontWeight.Bold)
-                        }
+                    UniversalPrimaryButton(
+                        onClick = if (state.isSyncing) onCancelSync else onRefreshAll,
+                        containerColor = if (state.isSyncing) TvPalette.SurfaceElevated else TvPalette.Accent,
+                        contentColor = if (state.isSyncing) TvPalette.TextPrimary else androidx.compose.ui.graphics.Color(0xFF041421)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isSyncing) Icons.Default.Close else Icons.Default.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (state.isSyncing) "Stop Sync" else "Refresh All Feeds",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
@@ -247,7 +262,7 @@ fun SourcesScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Add & Parse", fontWeight = FontWeight.Bold)
+                        Text("Add & Parse", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 } else {
                     Row(
@@ -286,7 +301,7 @@ fun SourcesScreen(
                         UniversalPrimaryButton(onClick = ::submitNewFeed) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Add & Parse", fontWeight = FontWeight.Bold)
+                            Text("Add & Parse", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                     urlError?.let { err ->
@@ -652,7 +667,13 @@ private fun SourceRowCard(
             Text(text = source.name, style = MaterialTheme.typography.titleMedium)
             SourceStatusBadge(source, liveProgress)
         }
-        Text(text = source.url, color = TvPalette.Accent, fontSize = 12.sp)
+        Text(
+            text = source.url,
+            color = TvPalette.Accent,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+        )
         Text(
             text = statusLine,
             color = statusColor,

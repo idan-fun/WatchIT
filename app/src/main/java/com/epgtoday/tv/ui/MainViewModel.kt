@@ -103,6 +103,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var cachedRawPrograms: List<TvProgram> = emptyList()
+    @Volatile
+    private var cachedChannelsSourceRef: List<TvProgram>? = null
+    @Volatile
+    private var cachedAvailableChannels: List<ChannelOption> = emptyList()
     private var bookmarkedIds: Set<String> = emptySet()
     private var preferredGenres: Set<String> = emptySet()
     @Volatile
@@ -170,7 +174,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // If this broadcast has no rating from EPG yet, look up IMDb & Rotten Tomatoes on demand!
         if (recommended.program.rating == null) {
             detailEnrichJob?.cancel()
-            detailEnrichJob = viewModelScope.launch {
+            detailEnrichJob = viewModelScope.launch(Dispatchers.Default) {
                 val enriched = ratingEnricher.enrichSingleProgram(recommended.program, omdbApiKey)
                 if (enriched.rating != null) {
                     cachedRawPrograms = ratingEnricher.applyCachedRatings(cachedRawPrograms)
@@ -496,7 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun syncAllSources(sources: List<EpgSource>) {
         syncJob?.cancel()
         enrichJob?.cancel()
-        syncJob = viewModelScope.launch {
+        syncJob = viewModelScope.launch(Dispatchers.Default) {
             val now = Instant.now()
             val zoneId = ZoneId.systemDefault()
             val enabledCount = sources.count { it.enabled }
@@ -590,9 +594,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         targetPrograms: List<TvProgram>,
         maxTitles: Int = 40
     ) {
-        if (targetPrograms.none { it.rating == null }) return
         enrichJob?.cancel()
-        enrichJob = viewModelScope.launch {
+        enrichJob = viewModelScope.launch(Dispatchers.Default) {
+            if (targetPrograms.none { it.rating == null }) return@launch
             _uiState.update { it.copy(isEnrichingRatings = true) }
             try {
                 ratingEnricher.enrichUnratedPrograms(
@@ -676,10 +680,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 zoneId = state.localZoneId
             )
 
-            val availableChannels = engine.extractDeduplicatedChannels(
-                allPrograms = programsSnapshot,
-                now = state.now
-            )
+            val availableChannels = if (cachedChannelsSourceRef === programsSnapshot && cachedAvailableChannels.isNotEmpty()) {
+                cachedAvailableChannels
+            } else {
+                engine.extractDeduplicatedChannels(
+                    allPrograms = programsSnapshot,
+                    now = state.now
+                ).also {
+                    cachedChannelsSourceRef = programsSnapshot
+                    cachedAvailableChannels = it
+                }
+            }
             val channelTimelines = engine.buildChannelTimelines(
                 allPrograms = programsSnapshot,
                 selectedChannelKeys = state.selectedChannelKeys,
@@ -743,6 +754,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        private const val LIVE_RECOMPUTE_MIN_INTERVAL_MS = 500L
+        private const val LIVE_RECOMPUTE_MIN_INTERVAL_MS = 1_200L
     }
 }

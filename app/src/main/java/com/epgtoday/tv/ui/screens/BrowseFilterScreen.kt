@@ -96,7 +96,12 @@ fun BrowseFilterScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
                             text = "Filter & Sort Today's Programs",
                             style = MaterialTheme.typography.headlineMedium
@@ -110,7 +115,11 @@ fun BrowseFilterScreen(
 
                     if (filter.activeFilterCount > 0) {
                         UniversalOutlinedButton(onClick = onClearFilters) {
-                            Text("Clear All Filters (${filter.activeFilterCount})")
+                            Text(
+                                text = "Clear Filters (${filter.activeFilterCount})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -126,13 +135,58 @@ fun BrowseFilterScreen(
                     .padding(if (adaptive.isCompactPhone) 14.dp else 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                FilterRowSection(title = "SORT BY") {
+                val isRatingSort = filter.sortOption == SortOption.RATING_DESC || filter.sortOption == SortOption.RATING_ASC
+                val isTimeSort = filter.sortOption == SortOption.TIME_ASC || filter.sortOption == SortOption.TIME_DESC
+                val sortSectionTitle = if (isRatingSort || isTimeSort) {
+                    "SORT BY (CLICK AGAIN TO REVERSE)"
+                } else {
+                    "SORT BY"
+                }
+                FilterRowSection(title = sortSectionTitle) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(SortOption.entries) { option ->
+                        item(key = "sort_recommended") {
                             TvSelectableChip(
-                                label = option.label,
-                                selected = filter.sortOption == option,
-                                onClick = { onSelectSort(option) }
+                                label = "Recommended",
+                                selected = filter.sortOption == SortOption.RECOMMENDED,
+                                onClick = { onSelectSort(SortOption.RECOMMENDED) }
+                            )
+                        }
+                        item(key = "sort_rating") {
+                            val ratingLabel = when (filter.sortOption) {
+                                SortOption.RATING_DESC -> "Rating ↓ High–Low"
+                                SortOption.RATING_ASC -> "Rating ↑ Low–High"
+                                else -> "Rating"
+                            }
+                            TvSelectableChip(
+                                label = ratingLabel,
+                                selected = isRatingSort,
+                                onClick = {
+                                    val next = if (filter.sortOption == SortOption.RATING_DESC) {
+                                        SortOption.RATING_ASC
+                                    } else {
+                                        SortOption.RATING_DESC
+                                    }
+                                    onSelectSort(next)
+                                }
+                            )
+                        }
+                        item(key = "sort_time") {
+                            val timeLabel = when (filter.sortOption) {
+                                SortOption.TIME_ASC -> "Broadcast Time ↑ Earliest"
+                                SortOption.TIME_DESC -> "Broadcast Time ↓ Latest"
+                                else -> "Broadcast Time"
+                            }
+                            TvSelectableChip(
+                                label = timeLabel,
+                                selected = isTimeSort,
+                                onClick = {
+                                    val next = if (filter.sortOption == SortOption.TIME_ASC) {
+                                        SortOption.TIME_DESC
+                                    } else {
+                                        SortOption.TIME_ASC
+                                    }
+                                    onSelectSort(next)
+                                }
                             )
                         }
                     }
