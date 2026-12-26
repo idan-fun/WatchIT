@@ -2,4 +2,5 @@
 <resources>
     <color name="tv_background">#0B0F17</color>
     <color name="tv_primary">#38BDF8</color>
+    <color name="ic_launcher_background">#101827</color>
 </resources>
