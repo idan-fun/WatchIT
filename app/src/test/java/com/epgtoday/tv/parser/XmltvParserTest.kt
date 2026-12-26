@@ -236,4 +236,106 @@ class XmltvParserTest {
         assertNotNull(result.programs.firstOrNull { it.language == "Hebrew" && it.country == "Israel" })
         assertNotNull(result.programs.firstOrNull { it.language == "English" && it.country == "United States" })
     }
+
+    @Test
+    fun `emits continuous incremental batches while streaming a large XMLTV feed`() {
+        val sb = StringBuilder(256 * 1024)
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>")
+        for (c in 1..20) {
+            sb.append("<channel id=\"CH$c.us\"><display-name>Channel $c</display-name></channel>")
+        }
+        // 400 in-window programmes + 800 out-of-window programmes
+        for (i in 0 until 400) {
+            val hour = (i % 20).toString().padStart(2, '0')
+            val endHour = ((i % 20) + 1).toString().padStart(2, '0')
+            sb.append(
+                "<programme start=\"20261226${hour}0000 +0000\" stop=\"20261226${endHour}0000 +0000\" channel=\"CH${(i % 20) + 1}.us\">" +
+                    "<title lang=\"en\">Show #$i &amp; Special</title>" +
+                    "<desc>Live & direct broadcast $i</desc>" +
+                    "</programme>"
+            )
+        }
+        for (i in 0 until 800) {
+            sb.append(
+                "<programme start=\"20261220100000 +0000\" stop=\"20261220110000 +0000\" channel=\"CH1.us\">" +
+                    "<title>Old Show $i</title></programme>"
+            )
+        }
+        sb.append("</tv>")
+        val bytes = sb.toString().toByteArray(Charsets.UTF_8)
+
+        val updates = mutableListOf<XmltvStreamUpdate>()
+        val result = parser.parse(
+            inputStream = ByteArrayInputStream(bytes),
+            sourceId = "large-src",
+            keepWindowStart = Instant.parse("2026-12-26T00:00:00Z"),
+            keepWindowEnd = Instant.parse("2026-12-27T00:00:00Z"),
+            totalBytes = bytes.size.toLong(),
+            onStreamUpdate = { updates.add(it) }
+        )
+
+        assertEquals(20, result.channels.size)
+        assertEquals(400, result.programs.size)
+        assertTrue("Expected multiple incremental streaming updates, got ${updates.size}", updates.size >= 3)
+        assertTrue("Expected first batch to arrive quickly (<= 25 items)", updates.first().newPrograms.size in 1..25)
+        assertEquals(400, updates.sumOf { it.newPrograms.size })
+        assertEquals(400, result.programs.map { it.id }.toSet().size)
+        assertTrue(updates.last().bytesRead > 0L)
+        assertEquals(bytes.size.toLong(), updates.last().totalBytes)
+    }
+
+    @Test
+    fun `aborts promptly when cooperative cancellation triggers mid-stream`() {
+        val sb = StringBuilder()
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>")
+        sb.append("<channel id=\"CH1.us\"><display-name>Ch 1</display-name></channel>")
+        for (i in 0 until 2000) {
+            sb.append(
+                "<programme start=\"20261226180000 +0000\" stop=\"20261226190000 +0000\" channel=\"CH1.us\">" +
+                    "<title>Show $i</title></programme>"
+            )
+        }
+        sb.append("</tv>")
+
+        var cancelNow = false
+        var batches = 0
+        try {
+            parser.parse(
+                inputStream = ByteArrayInputStream(sb.toString().toByteArray(Charsets.UTF_8)),
+                sourceId = "cancel-src",
+                isCancelled = { cancelNow },
+                onStreamUpdate = {
+                    batches++
+                    cancelNow = true
+                }
+            )
+            fail("Expected CancellationException when cancelled mid-stream")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            assertTrue("Should abort after early batch, got $batches batches", batches in 1..3)
+        }
+    }
+
+    @Test
+    fun `fast timestamp parser handles compact offsets, colon offsets, short formats, and GMT`() {
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("20261226203000+0200")
+        )
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("20261226203000 +02:00")
+        )
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("202612262030 +0200")
+        )
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("20261226183000 GMT")
+        )
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("20261226183000 UTC")
+        )
+    }
 }

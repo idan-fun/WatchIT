@@ -4,7 +4,10 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.epgtoday.tv.data.EpgRepository
+import com.epgtoday.tv.data.MultiSourceSyncProgress
 import com.epgtoday.tv.data.PreferencesStore
+import com.epgtoday.tv.data.SourceSyncPhase
+import com.epgtoday.tv.data.SourceSyncProgress
 import com.epgtoday.tv.domain.AvailableFilterFacets
 import com.epgtoday.tv.domain.RecommendationEngine
 import com.epgtoday.tv.domain.TodayRecommendationsBundle
@@ -14,6 +17,9 @@ import com.epgtoday.tv.model.ProgramFilterState
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.SortOption
 import com.epgtoday.tv.model.TvProgram
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,9 +38,25 @@ enum class TvDestination(val label: String) {
     WATCHLIST("Watchlist")
 }
 
+data class SyncProgressSummary(
+    val completedFeeds: Int,
+    val totalFeeds: Int,
+    val bytesRead: Long,
+    val totalBytes: Long?,
+    val channelsFound: Int,
+    val programsFound: Int,
+    val programsScanned: Int,
+    val activeFeedName: String? = null
+) {
+    val fraction: Float?
+        get() = totalBytes?.takeIf { it > 0L }?.let { (bytesRead.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
+}
+
 data class MainUiState(
     val isLoading: Boolean = true,
     val isSyncing: Boolean = false,
+    val syncProgress: SyncProgressSummary? = null,
+    val sourceProgress: Map<String, SourceSyncProgress> = emptyMap(),
     val currentDestination: TvDestination = TvDestination.HOME,
     val sources: List<EpgSource> = emptyList(),
     val filterState: ProgramFilterState = ProgramFilterState(),
@@ -65,10 +87,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
+    @Volatile
     private var cachedRawPrograms: List<TvProgram> = emptyList()
     private var bookmarkedIds: Set<String> = emptySet()
     private var preferredGenres: Set<String> = emptySet()
-    private var recomputeJob: kotlinx.coroutines.Job? = null
+
+    private var syncJob: Job? = null
+    private var recomputeJob: Job? = null
+    private var lastRecomputeEndMs: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -76,13 +102,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             launch {
                 preferencesStore.bookmarksFlow.collect { ids ->
                     bookmarkedIds = ids
-                    recomputeRecommendations()
+                    recomputeRecommendations(forceImmediate = true)
                 }
             }
             launch {
                 preferencesStore.preferredGenresFlow.collect { genres ->
                     preferredGenres = genres
-                    recomputeRecommendations()
+                    recomputeRecommendations(forceImmediate = true)
                 }
             }
             // Live local clock ticker every 30s so "On Now", progress bars, and local time stay accurate
@@ -90,13 +116,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 while (true) {
                     delay(30_000L)
                     _uiState.update { it.copy(now = Instant.now(), localZoneId = ZoneId.systemDefault()) }
-                    recomputeRecommendations()
+                    if (!_uiState.value.isSyncing) {
+                        recomputeRecommendations(forceImmediate = true)
+                    }
                 }
             }
 
-            // Initial load of saved EPG sources
+            // Initial load of saved EPG sources — unlock the UI immediately so streaming updates appear live
             val savedSources = preferencesStore.sourcesFlow.first()
-            _uiState.update { it.copy(sources = savedSources) }
+            _uiState.update { it.copy(isLoading = false, sources = savedSources) }
             syncAllSources(savedSources)
         }
     }
@@ -119,7 +147,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (language in current) current - language else current + language
             state.copy(filterState = state.filterState.copy(selectedLanguages = next))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun toggleCountry(country: String) {
@@ -128,7 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (country in current) current - country else current + country
             state.copy(filterState = state.filterState.copy(selectedCountries = next))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun toggleGenre(genre: String) {
@@ -137,14 +165,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (genre in current) current - genre else current + genre
             state.copy(filterState = state.filterState.copy(selectedGenres = next))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun setTimeFilter(timeFilter: LocalTimeFilter) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(timeFilter = timeFilter))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun adjustCustomHours(startHour: Int, endHour: Int) {
@@ -157,7 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun toggleIncludeEndedToday() {
@@ -168,28 +196,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun setMinimumRating(minRating: Double?) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(minimumRating = minRating))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun setSearchQuery(query: String) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(searchQuery = query))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun setSortOption(sortOption: SortOption) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(sortOption = sortOption))
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun clearAllFilters() {
@@ -198,7 +226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 filterState = ProgramFilterState(sortOption = state.filterState.sortOption)
             )
         }
-        recomputeRecommendations()
+        recomputeRecommendations(forceImmediate = true)
     }
 
     fun toggleBookmark(programId: String) {
@@ -269,6 +297,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncAllSources(_uiState.value.sources)
     }
 
+    fun cancelSync() {
+        syncJob?.cancel()
+        syncJob = null
+        val loadedCount = cachedRawPrograms.size
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isSyncing = false,
+                syncProgress = null,
+                sourceProgress = emptyMap(),
+                statusBanner = if (loadedCount > 0) {
+                    "Sync stopped — keeping $loadedCount programs loaded so far."
+                } else {
+                    "EPG sync stopped."
+                },
+                statusBannerIsSourceError = false
+            )
+        }
+        recomputeRecommendations(forceImmediate = true)
+    }
+
     fun dismissBanner() {
         _uiState.update { it.copy(statusBanner = null, statusBannerIsSourceError = false) }
     }
@@ -304,44 +353,128 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun syncAllSources(sources: List<EpgSource>) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             val now = Instant.now()
             val zoneId = ZoneId.systemDefault()
-            _uiState.update { it.copy(isSyncing = true, now = now, localZoneId = zoneId) }
-
-            val result = repository.fetchAndParseSources(sources, now = now, zoneId = zoneId)
-            cachedRawPrograms = result.programs
-            preferencesStore.saveSources(result.updatedSources)
-
-            val failedCount = result.updatedSources.count { it.enabled && it.lastError != null }
-            val banner = when {
-                failedCount > 0 -> "$failedCount EPG source(s) had sync errors."
-                result.programs.isEmpty() -> "No programs loaded. Enable or add an XMLTV EPG link."
-                else -> null
-            }
+            val enabledCount = sources.count { it.enabled }
 
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    isSyncing = false,
-                    sources = result.updatedSources,
-                    totalChannels = result.totalChannels,
-                    statusBanner = banner,
-                    statusBannerIsSourceError = failedCount > 0
+                    isSyncing = enabledCount > 0,
+                    syncProgress = if (enabledCount > 0) {
+                        SyncProgressSummary(
+                            completedFeeds = 0,
+                            totalFeeds = enabledCount,
+                            bytesRead = 0L,
+                            totalBytes = null,
+                            channelsFound = 0,
+                            programsFound = 0,
+                            programsScanned = 0
+                        )
+                    } else null,
+                    now = now,
+                    localZoneId = zoneId
                 )
             }
-            recomputeRecommendations()
+
+            try {
+                repository.streamFetchAndParseSources(sources, now = now, zoneId = zoneId)
+                    .collect { progress ->
+                        val previousCount = cachedRawPrograms.size
+                        cachedRawPrograms = progress.programs
+
+                        val summary = if (progress.isFinished) null else buildSyncSummary(progress)
+                        val failedCount = if (progress.isFinished) {
+                            progress.updatedSources.count { it.enabled && it.lastError != null }
+                        } else {
+                            0
+                        }
+                        val banner = if (progress.isFinished) {
+                            when {
+                                failedCount > 0 -> "$failedCount EPG source(s) had sync errors."
+                                progress.programs.isEmpty() -> "No programs loaded. Enable or add an XMLTV EPG link."
+                                else -> null
+                            }
+                        } else {
+                            _uiState.value.statusBanner
+                        }
+                        val isErrorBanner = if (progress.isFinished) {
+                            failedCount > 0
+                        } else {
+                            _uiState.value.statusBannerIsSourceError
+                        }
+
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isSyncing = !progress.isFinished,
+                                syncProgress = summary,
+                                sourceProgress = if (progress.isFinished) emptyMap() else progress.sourceProgress,
+                                sources = progress.updatedSources,
+                                totalChannels = progress.totalChannels,
+                                statusBanner = banner,
+                                statusBannerIsSourceError = isErrorBanner
+                            )
+                        }
+
+                        if (progress.isFinished) {
+                            preferencesStore.saveSources(progress.updatedSources)
+                            recomputeRecommendations(forceImmediate = true)
+                        } else if (progress.programs.size != previousCount) {
+                            val isFirstBatch = previousCount == 0 && progress.programs.isNotEmpty()
+                            recomputeRecommendations(forceImmediate = isFirstBatch)
+                        }
+                    }
+            } catch (ce: CancellationException) {
+                throw ce
+            }
         }
     }
 
-    private fun recomputeRecommendations() {
-        recomputeJob?.cancel()
+    private fun buildSyncSummary(progress: MultiSourceSyncProgress): SyncProgressSummary {
+        val enabledIds = progress.updatedSources.filter { it.enabled }.map { it.id }.toSet()
+        val activeProgress = progress.sourceProgress.values.filter { it.sourceId in enabledIds }
+
+        val bytesRead = activeProgress.sumOf { it.bytesRead }
+        val nonError = activeProgress.filter { it.phase != SourceSyncPhase.ERROR }
+        val allHaveKnownTotal = nonError.isNotEmpty() && nonError.all { it.totalBytes != null && it.totalBytes > 0L }
+        val totalBytes = if (allHaveKnownTotal) nonError.sumOf { it.totalBytes ?: 0L } else null
+
+        val activeParsing = activeProgress.firstOrNull {
+            it.phase == SourceSyncPhase.PARSING || it.phase == SourceSyncPhase.CONNECTING
+        }
+        val activeName = activeParsing?.let { p ->
+            progress.updatedSources.firstOrNull { it.id == p.sourceId }?.name
+        }
+
+        return SyncProgressSummary(
+            completedFeeds = progress.completedEnabledSources,
+            totalFeeds = progress.totalEnabledSources,
+            bytesRead = bytesRead,
+            totalBytes = totalBytes,
+            channelsFound = progress.totalChannels,
+            programsFound = progress.programs.size,
+            programsScanned = activeProgress.sumOf { it.programsScanned },
+            activeFeedName = activeName
+        )
+    }
+
+    private fun recomputeRecommendations(forceImmediate: Boolean = false) {
+        if (!forceImmediate) {
+            if (recomputeJob?.isActive == true) return
+            if (System.currentTimeMillis() - lastRecomputeEndMs < LIVE_RECOMPUTE_MIN_INTERVAL_MS) return
+        } else {
+            recomputeJob?.cancel()
+        }
+
         val programsSnapshot = cachedRawPrograms
         val bookmarksSnapshot = bookmarkedIds
         val genresSnapshot = preferredGenres
         val state = _uiState.value
 
-        recomputeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        recomputeJob = viewModelScope.launch(Dispatchers.Default) {
             val bundle = engine.buildTodayBundle(
                 allPrograms = programsSnapshot,
                 filterState = state.filterState,
@@ -351,11 +484,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 zoneId = state.localZoneId
             )
 
-            val todayUnfiltered = engine.filterProgramsForToday(programsSnapshot, state.now, state.localZoneId)
-            val bookmarked = todayUnfiltered
-                .filter { it.id in bookmarksSnapshot }
-                .map { engine.scoreProgram(it, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot) }
-                .sortedBy { it.program.startTime }
+            val bookmarked = if (bookmarksSnapshot.isEmpty()) {
+                emptyList()
+            } else {
+                val todayUnfiltered = engine.filterProgramsForToday(programsSnapshot, state.now, state.localZoneId)
+                todayUnfiltered
+                    .filter { it.id in bookmarksSnapshot }
+                    .map { engine.scoreProgram(it, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot) }
+                    .sortedBy { it.program.startTime }
+            }
 
             val updatedSelected = state.selectedProgram?.let { current ->
                 bundle.filteredAndSorted.firstOrNull { it.program.id == current.program.id }
@@ -363,6 +500,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ?: current.copy(isBookmarked = current.program.id in bookmarksSnapshot)
             }
 
+            lastRecomputeEndMs = System.currentTimeMillis()
             _uiState.update {
                 it.copy(
                     bundle = bundle,
@@ -371,5 +509,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    companion object {
+        private const val LIVE_RECOMPUTE_MIN_INTERVAL_MS = 500L
     }
 }

@@ -1,10 +1,12 @@
 package com.epgtoday.tv.parser
 
-import java.io.BufferedInputStream
 import java.io.InputStream
 
 /**
- * Fast streaming byte-level XML 1.0 sanitizer designed for real-world IPTV XMLTV feeds.
+ * High-throughput streaming byte-level XML 1.0 sanitizer designed for large IPTV XMLTV feeds.
+ *
+ * Uses an internal unsynchronized 64 KB byte buffer with a tight fast-path loop for clean bytes,
+ * avoiding per-byte synchronized stream calls and boxing allocations on 50-200 MB XML streams.
  *
  * Handles common issues that cause strict Android Expat SAX parsers to abort:
  * 1. Strips UTF-8 BOM (EF BB BF) and any leading whitespace/garbage bytes before the first `<`.
@@ -13,144 +15,199 @@ import java.io.InputStream
  *    bare unescaped `&` (e.g. "Law & Order") to `&amp;` without disturbing valid XML entities
  *    or multibyte UTF-8 characters (all >= 0x80).
  */
-class SanitizingXmlInputStream(source: InputStream) : InputStream() {
+class SanitizingXmlInputStream(private val source: InputStream) : InputStream() {
 
-    private val input = if (source is BufferedInputStream) source else BufferedInputStream(source, 32 * 1024)
-    private val pending = ArrayDeque<Int>(32)
+    private val inBuf = ByteArray(64 * 1024)
+    private var inPos = 0
+    private var inLimit = 0
+    private var sourceEof = false
+
+    private val pendingBuf = ByteArray(32)
+    private var pendingPos = 0
+    private var pendingLen = 0
+
     private var started = false
-    private var eof = false
+    private val singleByte = ByteArray(1)
 
     override fun read(): Int {
-        if (pending.isNotEmpty()) return pending.removeFirst()
-        if (eof) return -1
-
-        if (!started) {
-            started = true
-            skipBomAndLeadingJunk()
-            if (pending.isNotEmpty()) return pending.removeFirst()
-            if (eof) return -1
-        }
-
-        val b = input.read()
-        if (b == -1) {
-            eof = true
-            return -1
-        }
-        return processByte(b)
+        val n = read(singleByte, 0, 1)
+        return if (n == -1) -1 else (singleByte[0].toInt() and 0xFF)
     }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         if (len == 0) return 0
-        var count = 0
-        while (count < len) {
-            val next = read()
-            if (next == -1) {
-                return if (count == 0) -1 else count
-            }
-            b[off + count] = next.toByte()
-            count++
-            // Avoid blocking waiting to fill the entire buffer once we have data ready
-            if (pending.isEmpty() && input.available() == 0) break
+
+        if (!started) {
+            started = true
+            skipBomAndLeadingJunk()
         }
-        return count
+
+        var written = 0
+
+        // 1. Drain any pending bytes from a previous entity expansion
+        if (pendingPos < pendingLen) {
+            val toCopy = minOf(len, pendingLen - pendingPos)
+            System.arraycopy(pendingBuf, pendingPos, b, off, toCopy)
+            pendingPos += toCopy
+            written += toCopy
+            if (written == len) return written
+        }
+
+        // 2. Ensure input buffer has bytes ready
+        if (inPos >= inLimit) {
+            if (!fillBuffer()) {
+                return if (written > 0) written else -1
+            }
+        }
+
+        // 3. Tight fast-path scan over buffered bytes
+        while (written < len && inPos < inLimit) {
+            val raw = inBuf[inPos].toInt() and 0xFF
+            if (raw >= 0x20 && raw != AMP_BYTE) {
+                b[off + written] = raw.toByte()
+                written++
+                inPos++
+            } else if (raw < 0x20) {
+                val safe = if (raw == 0x09 || raw == 0x0A || raw == 0x0D) raw else 0x20
+                b[off + written] = safe.toByte()
+                written++
+                inPos++
+            } else {
+                // raw == '&'
+                inPos++ // consume '&'
+                processAmpersand()
+                val toCopy = minOf(len - written, pendingLen - pendingPos)
+                if (toCopy > 0) {
+                    System.arraycopy(pendingBuf, pendingPos, b, off + written, toCopy)
+                    pendingPos += toCopy
+                    written += toCopy
+                }
+            }
+        }
+
+        return if (written > 0) written else -1
     }
 
     override fun close() {
-        input.close()
+        source.close()
+    }
+
+    private fun fillBuffer(): Boolean {
+        if (sourceEof) return false
+        inPos = 0
+        inLimit = 0
+        while (true) {
+            val n = source.read(inBuf, 0, inBuf.size)
+            if (n < 0) {
+                sourceEof = true
+                return false
+            }
+            if (n > 0) {
+                inLimit = n
+                return true
+            }
+        }
+    }
+
+    private fun ensureBuffered(minBytes: Int) {
+        val available = inLimit - inPos
+        if (available >= minBytes || sourceEof) return
+        if (inPos > 0) {
+            if (available > 0) {
+                System.arraycopy(inBuf, inPos, inBuf, 0, available)
+            }
+            inPos = 0
+            inLimit = available
+        }
+        while (inLimit < minBytes && !sourceEof) {
+            val n = source.read(inBuf, inLimit, inBuf.size - inLimit)
+            if (n < 0) {
+                sourceEof = true
+                break
+            }
+            inLimit += n
+        }
     }
 
     private fun skipBomAndLeadingJunk() {
-        // Peek up to 3 bytes for UTF-8 BOM (EF BB BF)
-        input.mark(4)
-        val b0 = input.read()
-        val b1 = input.read()
-        val b2 = input.read()
-        if (b0 == -1) {
-            eof = true
-            return
-        }
-        if (!(b0 == 0xEF && b1 == 0xBB && b2 == 0xBF)) {
-            input.reset()
+        ensureBuffered(4)
+        if (inLimit - inPos >= 3 &&
+            (inBuf[inPos].toInt() and 0xFF) == 0xEF &&
+            (inBuf[inPos + 1].toInt() and 0xFF) == 0xBB &&
+            (inBuf[inPos + 2].toInt() and 0xFF) == 0xBF
+        ) {
+            inPos += 3
         }
 
         // Skip leading whitespace / control noise before first '<' (PHP/WooCommerce often emits blank lines before <?xml)
         var skipped = 0
         while (skipped < 256) {
-            val ch = input.read()
-            if (ch == -1) {
-                eof = true
-                return
-            }
+            if (inPos >= inLimit && !fillBuffer()) return
+            val ch = inBuf[inPos].toInt() and 0xFF
             if (ch == '<'.code) {
-                pending.addLast(ch)
-                return
+                return // leave '<' at inPos for normal reading
             }
             if (ch == ' '.code || ch == '\t'.code || ch == '\r'.code || ch == '\n'.code || ch < 0x20) {
+                inPos++
                 skipped++
                 continue
             }
-            // Non-whitespace non-'<' content (e.g. plain text error): pass through as-is
-            pending.addLast(ch)
+            // Non-whitespace non-'<' content: leave at inPos as-is
             return
         }
     }
 
-    private fun processByte(b: Int): Int {
-        // Replace illegal XML 1.0 control bytes with space
-        if (b < 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) {
-            return 0x20
-        }
-        if (b != '&'.code) {
-            return b
-        }
-
-        // Inspect potential XML entity after '&' (max 16 bytes ahead)
-        input.mark(18)
-        val lookahead = IntArray(16)
-        var n = 0
-        var foundSemicolon = -1
-        while (n < lookahead.size) {
-            val next = input.read()
-            if (next == -1) break
-            lookahead[n] = next
-            n++
+    private fun processAmpersand() {
+        ensureBuffered(MAX_ENTITY_LOOKAHEAD)
+        val avail = minOf(MAX_ENTITY_LOOKAHEAD, inLimit - inPos)
+        var semiIdx = -1
+        for (i in 0 until avail) {
+            val next = inBuf[inPos + i].toInt() and 0xFF
             if (next == ';'.code) {
-                foundSemicolon = n - 1
+                semiIdx = i
                 break
             }
-            // Entity names cannot contain spaces, '<', '&', or control chars
-            if (next <= 0x20 || next == '<'.code || next == '&'.code || next == '>'.code) {
+            if (next <= 0x20 || next == '<'.code || next == AMP_BYTE || next == '>'.code) {
                 break
             }
         }
 
-        if (foundSemicolon > 0) {
-            val entityName = buildString(foundSemicolon) {
-                for (i in 0 until foundSemicolon) append(lookahead[i].toChar())
-            }
+        pendingPos = 0
+        pendingLen = 0
+
+        if (semiIdx > 0) {
+            val entityName = String(inBuf, inPos, semiIdx, Charsets.ISO_8859_1)
             if (isValidXmlEntity(entityName)) {
-                // Keep valid XML entity intact
-                for (i in 0 until n) pending.addLast(lookahead[i])
-                return '&'.code
+                // Emit '&' + entityName + ';' intact
+                pendingBuf[0] = AMP_BYTE.toByte()
+                System.arraycopy(inBuf, inPos, pendingBuf, 1, semiIdx + 1)
+                pendingLen = semiIdx + 2
+                inPos += semiIdx + 1
+                return
             }
             val htmlReplacement = HTML_ENTITY_REPLACEMENTS[entityName.lowercase()]
             if (htmlReplacement != null) {
                 val utf8 = htmlReplacement.toByteArray(Charsets.UTF_8)
-                for (byteVal in utf8) pending.addLast(byteVal.toInt() and 0xFF)
-                return pending.removeFirst()
+                System.arraycopy(utf8, 0, pendingBuf, 0, utf8.size)
+                pendingLen = utf8.size
+                inPos += semiIdx + 1
+                return
             }
         }
 
-        // Not a valid XML entity (e.g. bare "Law & Order" or unknown HTML entity) -> escape '&' as "&amp;"
-        input.reset()
-        pending.addLast('a'.code)
-        pending.addLast('m'.code)
-        pending.addLast('p'.code)
-        pending.addLast(';'.code)
-        return '&'.code
+        // Bare '&' or unknown HTML entity -> emit "&amp;" and leave following bytes untouched
+        pendingBuf[0] = '&'.code.toByte()
+        pendingBuf[1] = 'a'.code.toByte()
+        pendingBuf[2] = 'm'.code.toByte()
+        pendingBuf[3] = 'p'.code.toByte()
+        pendingBuf[4] = ';'.code.toByte()
+        pendingLen = 5
     }
 
     companion object {
+        private const val AMP_BYTE = '&'.code
+        private const val MAX_ENTITY_LOOKAHEAD = 16
+
         private val VALID_NAMED_XML = setOf("amp", "lt", "gt", "quot", "apos")
 
         private val HTML_ENTITY_REPLACEMENTS: Map<String, String> = mapOf(

@@ -28,6 +28,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -150,6 +151,13 @@ private fun MainContentArea(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
+        if (state.isSyncing) {
+            LiveSyncProgressBar(
+                summary = state.syncProgress,
+                onCancelSync = viewModel::cancelSync
+            )
+        }
+
         val showBanner = state.statusBanner != null &&
             !(state.statusBannerIsSourceError && state.currentDestination == TvDestination.SOURCES)
         if (showBanner) {
@@ -194,7 +202,7 @@ private fun MainContentArea(
                 ) {
                     CircularProgressIndicator(color = TvPalette.Accent)
                     Text(
-                        "Parsing EPG feeds & building today's recommendations...",
+                        "Loading WatchIT...",
                         color = TvPalette.TextSecondary
                     )
                 }
@@ -232,7 +240,8 @@ private fun MainContentArea(
                         onRetrySource = viewModel::retryEpgSource,
                         onToggleSource = viewModel::toggleSourceEnabled,
                         onRemoveSource = viewModel::removeEpgSource,
-                        onRefreshAll = viewModel::refreshAllSources
+                        onRefreshAll = viewModel::refreshAllSources,
+                        onCancelSync = viewModel::cancelSync
                     )
 
                     TvDestination.WATCHLIST -> WatchlistScreen(
@@ -243,6 +252,110 @@ private fun MainContentArea(
             }
         }
     }
+}
+
+@Composable
+private fun LiveSyncProgressBar(
+    summary: SyncProgressSummary?,
+    onCancelSync: () -> Unit
+) {
+    val headline = if (summary == null || (summary.bytesRead == 0L && summary.channelsFound == 0 && summary.programsScanned == 0)) {
+        val feedLabel = summary?.activeFeedName?.let { ": $it" }.orEmpty()
+        "Connecting to EPG feed$feedLabel..."
+    } else {
+        val parts = mutableListOf<String>()
+        if (summary.totalFeeds > 1) {
+            parts.add("Feeds ${summary.completedFeeds}/${summary.totalFeeds}")
+        }
+        val bytesPart = if (summary.totalBytes != null && summary.totalBytes > 0L) {
+            "${formatByteSize(summary.bytesRead)} / ${formatByteSize(summary.totalBytes)}"
+        } else if (summary.bytesRead > 0L) {
+            formatByteSize(summary.bytesRead)
+        } else {
+            null
+        }
+        bytesPart?.let { parts.add(it) }
+        if (summary.channelsFound > 0) parts.add("${formatCompactCount(summary.channelsFound)} ch")
+        if (summary.programsFound > 0) {
+            parts.add("${formatCompactCount(summary.programsFound)} today")
+        } else if (summary.programsScanned > 0) {
+            parts.add("${formatCompactCount(summary.programsScanned)} scanned")
+        }
+        "Streaming EPG • ${parts.joinToString(" • ")}"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(TvPalette.SurfaceElevated)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = headline,
+                    color = TvPalette.Accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2
+                )
+                if (summary != null && summary.programsFound > 0) {
+                    Text(
+                        text = "Updating continuously — browse while streaming finishes",
+                        color = TvPalette.TextMuted,
+                        fontSize = 11.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+            UniversalOutlinedButton(onClick = onCancelSync) {
+                Text("Stop", fontSize = 12.sp)
+            }
+        }
+        val fraction = summary?.fraction
+        if (fraction != null) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = TvPalette.Accent,
+                trackColor = TvPalette.SurfaceHighlight
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp),
+                color = TvPalette.Accent,
+                trackColor = TvPalette.SurfaceHighlight
+            )
+        }
+    }
+}
+
+fun formatByteSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(java.util.Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
+    val gb = mb / 1024.0
+    return String.format(java.util.Locale.US, "%.2f GB", gb)
+}
+
+fun formatCompactCount(count: Int): String {
+    return java.text.NumberFormat.getIntegerInstance(java.util.Locale.US).format(count)
 }
 
 @Composable

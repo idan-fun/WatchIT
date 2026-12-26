@@ -184,4 +184,67 @@ class EpgRepositoryTest {
             invalidUrlMsg
         )
     }
+
+    @Test
+    fun `streams fast feed programs immediately without waiting for slow large feed`() = runTest {
+        val server = MockWebServer()
+        val fastXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="Fast.us"><display-name>Fast TV</display-name></channel>
+              <programme start="20261226200000 +0000" stop="20261226210000 +0000" channel="Fast.us">
+                <title lang="en">Instant Show</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val largeXml = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>")
+            append("<channel id=\"Slow.uk\"><display-name>Large Guide</display-name></channel>")
+            for (i in 1..60) {
+                append(
+                    "<programme start=\"20261226180000 +0000\" stop=\"20261226190000 +0000\" channel=\"Slow.uk\">" +
+                        "<title lang=\"en\">Large Stream Show $i</title></programme>"
+                )
+            }
+            append("</tv>")
+        }
+
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/fast.xml" -> MockResponse().setResponseCode(200).setBody(fastXml)
+                "/slow.xml" -> MockResponse()
+                    .setResponseCode(200)
+                    .setBody(largeXml)
+                    .throttleBody(4096, 120, java.util.concurrent.TimeUnit.MILLISECONDS)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val repo = EpgRepository()
+            val sources = listOf(
+                EpgSource(id = "fast", name = "Fast Feed", url = server.url("/fast.xml").toString()),
+                EpgSource(id = "slow", name = "Large Slow Feed", url = server.url("/slow.xml").toString())
+            )
+
+            val emissions = mutableListOf<MultiSourceSyncProgress>()
+            repo.streamFetchAndParseSources(
+                sources = sources,
+                now = Instant.parse("2026-12-26T12:00:00Z"),
+                zoneId = ZoneId.of("UTC")
+            ).collect { emissions.add(it) }
+
+            val intermediateWithFastProgram = emissions.firstOrNull { !it.isFinished && it.programs.any { p -> p.title == "Instant Show" } }
+            assertNotNull("Expected fast feed program to appear before slow feed finished", intermediateWithFastProgram)
+
+            val finalEmission = emissions.last()
+            assertEquals(true, finalEmission.isFinished)
+            assertEquals(61, finalEmission.programs.size)
+            assertEquals(2, finalEmission.totalChannels)
+            assertEquals(2, finalEmission.completedEnabledSources)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

@@ -45,19 +45,24 @@ class RecommendationEngine {
         val facets = extractFacets(todayPrograms)
 
         // Learn implicit genre preferences from bookmarked programs as well
-        val implicitGenres = todayPrograms
-            .filter { it.id in bookmarkedIds }
-            .flatMap { it.genres }
-            .toSet()
+        val implicitGenres = if (bookmarkedIds.isEmpty()) {
+            emptySet()
+        } else {
+            todayPrograms
+                .filter { it.id in bookmarkedIds }
+                .flatMap { it.genres }
+                .toSet()
+        }
         val effectivePreferredGenres = preferredGenres + implicitGenres
+        val preferredGenresLower = effectivePreferredGenres.map { it.lowercase() }.toHashSet()
 
         val scoredToday = todayPrograms.map { program ->
-            scoreProgram(
+            scoreProgramInternal(
                 program = program,
                 now = now,
                 zoneId = zoneId,
                 bookmarkedIds = bookmarkedIds,
-                preferredGenres = effectivePreferredGenres
+                preferredGenresLower = preferredGenresLower
             )
         }
 
@@ -76,24 +81,22 @@ class RecommendationEngine {
                 !rec.program.hasEndedAt(now)
         }
 
-        val topRecommended = sortPrograms(baseMatchingLocaleAndGenre, SortOption.RECOMMENDED)
-            .take(12)
+        val topRecommended = topK(baseMatchingLocaleAndGenre, 12, RECOMMENDED_COMPARATOR)
 
-        val onNowAndSoon = baseMatchingLocaleAndGenre
-            .filter { rec ->
-                val p = rec.program
-                p.isAiringAt(now) || (p.startTime.isAfter(now) && p.minutesUntilStart(now) <= 120)
-            }
-            .sortedWith(
-                compareBy<RecommendedProgram> { !it.program.isAiringAt(now) }
-                    .thenBy { it.program.startTime }
-                    .thenByDescending { it.score }
-            )
-            .take(12)
+        val onNowAndSoonCandidates = baseMatchingLocaleAndGenre.filter { rec ->
+            val p = rec.program
+            p.isAiringAt(now) || (p.startTime.isAfter(now) && p.minutesUntilStart(now) <= 120)
+        }
+        val onNowAndSoon = topK(
+            onNowAndSoonCandidates,
+            12,
+            compareBy<RecommendedProgram> { !it.program.isAiringAt(now) }
+                .thenBy { it.program.startTime }
+                .thenByDescending { it.score }
+        )
 
-        val topRatedToday = sortPrograms(baseMatchingLocaleAndGenre, SortOption.RATING_DESC)
-            .filter { it.program.rating != null }
-            .take(12)
+        val ratedCandidates = baseMatchingLocaleAndGenre.filter { it.program.rating != null }
+        val topRatedToday = topK(ratedCandidates, 12, RATING_DESC_COMPARATOR)
 
         val heroSpotlight = sortedFiltered.firstOrNull { !it.program.hasEndedAt(now) }
             ?: topRecommended.firstOrNull()
@@ -290,31 +293,11 @@ class RecommendationEngine {
         sortOption: SortOption
     ): List<RecommendedProgram> {
         return when (sortOption) {
-            SortOption.RECOMMENDED -> programs.sortedWith(
-                compareByDescending<RecommendedProgram> { it.score }
-                    .thenByDescending { it.program.rating ?: -1.0 }
-                    .thenBy { it.program.startTime }
-            )
-            SortOption.RATING_DESC -> programs.sortedWith(
-                // Rated programs always come before unrated programs
-                compareBy<RecommendedProgram> { it.program.rating == null }
-                    .thenByDescending { it.program.rating ?: 0.0 }
-                    .thenBy { it.program.startTime }
-            )
-            SortOption.RATING_ASC -> programs.sortedWith(
-                // Rated programs come first in ascending order; unrated at the end
-                compareBy<RecommendedProgram> { it.program.rating == null }
-                    .thenBy { it.program.rating ?: Double.MAX_VALUE }
-                    .thenBy { it.program.startTime }
-            )
-            SortOption.TIME_ASC -> programs.sortedWith(
-                compareBy<RecommendedProgram> { it.program.startTime }
-                    .thenByDescending { it.program.rating ?: -1.0 }
-            )
-            SortOption.TIME_DESC -> programs.sortedWith(
-                compareByDescending<RecommendedProgram> { it.program.startTime }
-                    .thenByDescending { it.program.rating ?: -1.0 }
-            )
+            SortOption.RECOMMENDED -> programs.sortedWith(RECOMMENDED_COMPARATOR)
+            SortOption.RATING_DESC -> programs.sortedWith(RATING_DESC_COMPARATOR)
+            SortOption.RATING_ASC -> programs.sortedWith(RATING_ASC_COMPARATOR)
+            SortOption.TIME_ASC -> programs.sortedWith(TIME_ASC_COMPARATOR)
+            SortOption.TIME_DESC -> programs.sortedWith(TIME_DESC_COMPARATOR)
         }
     }
 
@@ -325,16 +308,27 @@ class RecommendationEngine {
         bookmarkedIds: Set<String> = emptySet(),
         preferredGenres: Set<String> = emptySet()
     ): RecommendedProgram {
+        val preferredLower = if (preferredGenres.isEmpty()) emptySet() else preferredGenres.map { it.lowercase() }.toHashSet()
+        return scoreProgramInternal(program, now, zoneId, bookmarkedIds, preferredLower)
+    }
+
+    private fun scoreProgramInternal(
+        program: TvProgram,
+        now: Instant,
+        zoneId: ZoneId,
+        bookmarkedIds: Set<String>,
+        preferredGenresLower: Set<String>
+    ): RecommendedProgram {
         var score = 0.0
-        val reasons = mutableListOf<String>()
+        val reasons = ArrayList<String>(4)
 
         // 1. Program Rating Component (0..48 points)
         val rating = program.rating
         if (rating != null) {
             score += (rating / 10.0) * 48.0
             when {
-                rating >= 8.8 -> reasons.add("Top Rated ${String.format("%.1f", rating)}★")
-                rating >= 8.0 -> reasons.add("Highly Rated ${String.format("%.1f", rating)}★")
+                rating >= 8.8 -> reasons.add("Top Rated ${formatOneDecimal(rating)}★")
+                rating >= 8.0 -> reasons.add("Highly Rated ${formatOneDecimal(rating)}★")
             }
         } else {
             score += 22.0
@@ -393,24 +387,69 @@ class RecommendationEngine {
         }
 
         // 4. Personalization Boost (Bookmarks & Preferred Genres)
-        val isBookmarked = program.id in bookmarkedIds
+        val isBookmarked = bookmarkedIds.isNotEmpty() && program.id in bookmarkedIds
         if (isBookmarked) {
             score += 4.0
         }
-        val matchedGenre = program.genres.firstOrNull { g ->
-            preferredGenres.any { it.equals(g, ignoreCase = true) }
-        }
-        if (matchedGenre != null) {
-            score += 12.0
-            reasons.add("Matches $matchedGenre")
+        if (preferredGenresLower.isNotEmpty()) {
+            val matchedGenre = program.genres.firstOrNull { g -> g.lowercase() in preferredGenresLower }
+            if (matchedGenre != null) {
+                score += 12.0
+                reasons.add("Matches $matchedGenre")
+            }
         }
 
         val finalScore = round(score.coerceIn(0.0, 100.0) * 10.0) / 10.0
         return RecommendedProgram(
             program = program,
             score = finalScore,
-            reasons = reasons.distinct().take(3),
+            reasons = if (reasons.size <= 1) reasons else reasons.distinct().take(3),
             isBookmarked = isBookmarked
         )
+    }
+
+    companion object {
+        private val RECOMMENDED_COMPARATOR: Comparator<RecommendedProgram> =
+            compareByDescending<RecommendedProgram> { it.score }
+                .thenByDescending { it.program.rating ?: -1.0 }
+                .thenBy { it.program.startTime }
+
+        private val RATING_DESC_COMPARATOR: Comparator<RecommendedProgram> =
+            compareBy<RecommendedProgram> { it.program.rating == null }
+                .thenByDescending { it.program.rating ?: 0.0 }
+                .thenBy { it.program.startTime }
+
+        private val RATING_ASC_COMPARATOR: Comparator<RecommendedProgram> =
+            compareBy<RecommendedProgram> { it.program.rating == null }
+                .thenBy { it.program.rating ?: Double.MAX_VALUE }
+                .thenBy { it.program.startTime }
+
+        private val TIME_ASC_COMPARATOR: Comparator<RecommendedProgram> =
+            compareBy<RecommendedProgram> { it.program.startTime }
+                .thenByDescending { it.program.rating ?: -1.0 }
+
+        private val TIME_DESC_COMPARATOR: Comparator<RecommendedProgram> =
+            compareByDescending<RecommendedProgram> { it.program.startTime }
+                .thenByDescending { it.program.rating ?: -1.0 }
+
+        private fun formatOneDecimal(value: Double): String {
+            val tenths = round(value * 10.0).toInt()
+            return "${tenths / 10}.${kotlin.math.abs(tenths % 10)}"
+        }
+
+        private fun <T> topK(items: List<T>, k: Int, comparator: Comparator<T>): List<T> {
+            if (items.size <= k) return items.sortedWith(comparator)
+            // Keep a bounded max-heap (reversed comparator) so worst of top-k is at head
+            val heap = java.util.PriorityQueue<T>(k + 1, comparator.reversed())
+            for (item in items) {
+                if (heap.size < k) {
+                    heap.offer(item)
+                } else if (comparator.compare(item, heap.peek()) < 0) {
+                    heap.poll()
+                    heap.offer(item)
+                }
+            }
+            return heap.sortedWith(comparator)
+        }
     }
 }

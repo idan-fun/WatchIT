@@ -176,6 +176,31 @@ fun HomeScreen(
                     onToggleBookmark = { onToggleBookmark(hero.program.id) }
                 )
             }
+        } else if (state.isSyncing && state.bundle.totalTodayCount == 0) {
+            item {
+                val summary = state.syncProgress
+                Column(
+                    modifier = Modifier.padding(vertical = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Streaming EPG feeds...",
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    val detailLine = if (summary != null && (summary.bytesRead > 0L || summary.channelsFound > 0 || summary.programsScanned > 0)) {
+                        "Downloaded ${com.epgtoday.tv.ui.formatByteSize(summary.bytesRead)} • ${com.epgtoday.tv.ui.formatCompactCount(summary.channelsFound)} channels • ${com.epgtoday.tv.ui.formatCompactCount(summary.programsScanned)} entries scanned. Programs will appear automatically as today's broadcasts stream in."
+                    } else {
+                        "Connecting to your EPG feeds. Today's programs will appear automatically and update continuously as the guide streams in."
+                    }
+                    Text(
+                        text = detailLine,
+                        color = TvPalette.TextMuted
+                    )
+                    UniversalOutlinedButton(onClick = onOpenSources) {
+                        Text("Open EPG Links")
+                    }
+                }
+            }
         } else if (!state.isLoading) {
             item {
                 Column(

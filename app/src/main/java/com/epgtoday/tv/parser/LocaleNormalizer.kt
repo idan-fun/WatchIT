@@ -254,8 +254,15 @@ object LocaleNormalizer {
         return defaultLanguageForCountry[countryCode.uppercase(Locale.ROOT)]
     }
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     fun normalizeGenre(raw: String?): String? {
-        val cleaned = raw?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() } ?: return null
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val cleaned = if (trimmed.any { it == '\t' || it == '\n' || it == '\r' } || trimmed.contains("  ")) {
+            trimmed.replace(WHITESPACE_REGEX, " ")
+        } else {
+            trimmed
+        }
         val lower = cleaned.lowercase(Locale.ROOT)
         genreAliases[lower]?.let { return it }
         return cleaned.split(' ')

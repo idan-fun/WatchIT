@@ -3,12 +3,14 @@ package com.epgtoday.tv.parser
 import com.epgtoday.tv.model.EpgChannel
 import com.epgtoday.tv.model.EpgParseResult
 import com.epgtoday.tv.model.TvProgram
+import kotlinx.coroutines.CancellationException
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
 import java.io.BufferedInputStream
 import java.io.EOFException
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.StringReader
@@ -23,16 +25,29 @@ import java.util.zip.ZipInputStream
 import javax.xml.parsers.SAXParserFactory
 
 /**
+ * Incremental update emitted continuously while [XmltvParser.parse] streams through a feed.
+ */
+data class XmltvStreamUpdate(
+    val channelsCount: Int,
+    val programsInWindowCount: Int,
+    val programsScannedCount: Int,
+    val newPrograms: List<TvProgram>,
+    val bytesRead: Long,
+    val totalBytes: Long?
+)
+
+/**
  * Streaming SAX-based XMLTV EPG parser hardened for real-world IPTV EPG providers (including
  * URL shorteners & WooCommerce download endpoints that serve GZIP/ZIP without a `.gz` extension).
  *
  * Key capabilities:
  * - Auto-detects GZIP (including nested/double-GZIP) and ZIP archives via magic bytes.
  * - Sanitizes UTF-8 BOM, leading blank lines, illegal XML 1.0 control chars, HTML entities, and bare `&`.
- * - Supports optional streaming time-window pruning (`keepWindowStart..keepWindowEnd`) so huge
- *   multi-day 100 MB+ XMLTV feeds only keep today's window in memory.
- * - Detects HTML error/challenge pages and provides a clear actionable error message.
- * - Preserves already-parsed programs if a malformed tail or truncated download fails late in the file.
+ * - Fast zero-regex timestamp parsing & streaming time-window pruning (`keepWindowStart..keepWindowEnd`)
+ *   so huge multi-day 100 MB+ XMLTV feeds parse rapidly without exhausting mobile/TV heap memory.
+ * - Continuously emits [XmltvStreamUpdate] batches during parsing so the UI updates live.
+ * - Supports cooperative cancellation via [isCancelled] for instant abort on huge streams.
+ * - Detects HTML error/challenge pages and preserves already-parsed programs on late truncation.
  */
 class XmltvParser {
 
@@ -40,9 +55,13 @@ class XmltvParser {
         inputStream: InputStream,
         sourceId: String,
         keepWindowStart: Instant? = null,
-        keepWindowEnd: Instant? = null
+        keepWindowEnd: Instant? = null,
+        totalBytes: Long? = null,
+        isCancelled: () -> Boolean = { false },
+        onStreamUpdate: ((XmltvStreamUpdate) -> Unit)? = null
     ): EpgParseResult {
-        val decompressed = unwrapCompressedStream(inputStream)
+        val countingRaw = CountingInputStream(inputStream)
+        val decompressed = unwrapCompressedStream(countingRaw)
         val buffered = BufferedInputStream(decompressed, 64 * 1024)
 
         // Inspect header bytes before parsing to catch HTML pages or non-XML responses clearly
@@ -61,23 +80,39 @@ class XmltvParser {
                 setFeatureSafely("http://apache.org/xml/features/nonvalidating/load-external-dtd", false)
             }
             val parser = factory.newSAXParser()
-            val handler = XmltvSaxHandler(sourceId, keepWindowStart, keepWindowEnd)
+            val handler = XmltvSaxHandler(
+                sourceId = sourceId,
+                keepWindowStart = keepWindowStart,
+                keepWindowEnd = keepWindowEnd,
+                bytesReadProvider = { countingRaw.bytesRead },
+                totalBytes = totalBytes,
+                isCancelled = isCancelled,
+                onStreamUpdate = onStreamUpdate
+            )
             try {
                 parser.parse(stream, handler)
+            } catch (_: ParseCancelledException) {
+                throw CancellationException("EPG parse cancelled")
             } catch (e: SAXException) {
+                if (e.exception is ParseCancelledException) {
+                    throw CancellationException("EPG parse cancelled")
+                }
                 // If we already parsed valid programs before a broken closing tag or truncation, keep them!
+                handler.flushPendingBatch()
                 val partial = handler.buildResult()
                 if (partial.programs.isNotEmpty() || partial.channels.isNotEmpty()) {
                     return partial
                 }
                 throw IOException("XMLTV parse error: ${e.message ?: e::class.java.simpleName}", e)
             } catch (e: EOFException) {
+                handler.flushPendingBatch()
                 val partial = handler.buildResult()
                 if (partial.programs.isNotEmpty() || partial.channels.isNotEmpty()) {
                     return partial
                 }
                 throw IOException("Unexpected end of EPG stream (truncated download)", e)
             }
+            handler.flushPendingBatch()
             handler.buildResult()
         }
     }
@@ -181,13 +216,43 @@ class XmltvParser {
         }
     }
 
+    private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+        @Volatile
+        var bytesRead: Long = 0L
+            private set
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b != -1) bytesRead++
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n > 0) bytesRead += n
+            return n
+        }
+    }
+
+    private class ParseCancelledException : RuntimeException()
+
     private class XmltvSaxHandler(
         private val sourceId: String,
         private val keepWindowStart: Instant?,
-        private val keepWindowEnd: Instant?
+        private val keepWindowEnd: Instant?,
+        private val bytesReadProvider: () -> Long,
+        private val totalBytes: Long?,
+        private val isCancelled: () -> Boolean,
+        private val onStreamUpdate: ((XmltvStreamUpdate) -> Unit)?
     ) : DefaultHandler() {
         private val channels = LinkedHashMap<String, EpgChannel>()
-        private val rawPrograms = ArrayList<RawProgram>()
+        private val materializedPrograms = ArrayList<TvProgram>()
+        private var pendingBatch = ArrayList<TvProgram>(160)
+
+        private var programsScannedCount = 0
+        private var elementCounter = 0
+        private var hasEmittedFirstPrograms = false
+        private var lastEmitTimeMs = System.currentTimeMillis()
 
         private var inChannel = false
         private var currentChannelId = ""
@@ -202,7 +267,7 @@ class XmltvParser {
         private var inCredits = false
         private var currentProgram: RawProgram? = null
         private var currentLangAttr: String? = null
-        private val textBuffer = StringBuilder()
+        private val textBuffer = StringBuilder(256)
 
         override fun resolveEntity(publicId: String?, systemId: String?): InputSource {
             return InputSource(StringReader(""))
@@ -214,6 +279,14 @@ class XmltvParser {
             qName: String,
             attributes: Attributes
         ) {
+            // Fast cooperative cancellation check every 256 elements
+            if ((++elementCounter and 0xFF) == 0 && isCancelled()) {
+                throw ParseCancelledException()
+            }
+
+            // Fast-path: completely ignore nested tags inside out-of-window programmes
+            if (inProgramme && skipCurrentProgramme) return
+
             textBuffer.setLength(0)
             val tag = qName.lowercase()
             currentLangAttr = attributes.getValue("lang")
@@ -230,6 +303,7 @@ class XmltvParser {
                 "programme" -> {
                     inProgramme = true
                     skipCurrentProgramme = false
+                    programsScannedCount++
                     val start = parseXmltvTimestamp(attributes.getValue("start"))
                     val stop = parseXmltvTimestamp(attributes.getValue("stop"))
                     val channelId = attributes.getValue("channel")?.trim().orEmpty()
@@ -277,17 +351,17 @@ class XmltvParser {
         }
 
         override fun endElement(uri: String?, localName: String?, qName: String) {
-            val tag = qName.lowercase()
-
             if (inProgramme && skipCurrentProgramme) {
-                if (tag == "programme") {
+                if (qName.equals("programme", ignoreCase = true)) {
                     inProgramme = false
                     skipCurrentProgramme = false
                     currentProgram = null
+                    maybeEmitProgress(force = false)
                 }
                 return
             }
 
+            val tag = qName.lowercase()
             val text = textBuffer.toString().trim()
 
             if (inChannel) {
@@ -315,6 +389,7 @@ class XmltvParser {
                                 countryCode = inferredCountry?.code,
                                 sourceId = sourceId
                             )
+                            maybeEmitProgress(force = false)
                         }
                         inChannel = false
                     }
@@ -373,70 +448,117 @@ class XmltvParser {
                     "credits" -> inCredits = false
                     "programme" -> {
                         if (prog != null && !prog.title.isNullOrBlank() && prog.endTime.isAfter(prog.startTime)) {
-                            rawPrograms.add(prog)
+                            val materialized = materializeProgram(prog)
+                            materializedPrograms.add(materialized)
+                            if (onStreamUpdate != null) {
+                                pendingBatch.add(materialized)
+                            }
                         }
                         currentProgram = null
                         inProgramme = false
                         inStarRating = false
                         inParentalRating = false
                         inCredits = false
+                        maybeEmitProgress(force = false)
                     }
                 }
             }
         }
 
-        fun buildResult(): EpgParseResult {
-            val programs = rawPrograms.map { raw ->
-                val channel = channels[raw.channelId]
-                val resolvedCountry = LocaleNormalizer.normalizeCountry(raw.countryRaw)
-                    ?: channel?.country?.let {
-                        CanonicalLocaleValue(channel.countryCode ?: "INT", it)
-                    }
-                    ?: LocaleNormalizer.inferCountryFromChannelId(raw.channelId)
-                    ?: CanonicalLocaleValue("INT", "International")
+        private fun maybeEmitProgress(force: Boolean) {
+            val callback = onStreamUpdate ?: return
+            val nowMs = System.currentTimeMillis()
+            val batchSize = pendingBatch.size
+            val hitFirstBatchThreshold = !hasEmittedFirstPrograms && batchSize >= FIRST_BATCH_SIZE
+            val hitSteadyBatchThreshold = batchSize >= STREAM_BATCH_SIZE
+            val hitTimeThreshold = (nowMs - lastEmitTimeMs) >= PROGRESS_INTERVAL_MS
 
-                val resolvedLanguage = LocaleNormalizer.normalizeLanguage(raw.languageRaw)
-                    ?: LocaleNormalizer.normalizeLanguage(raw.titleLangAttr)
-                    ?: LocaleNormalizer.normalizeLanguage(raw.descLangAttr)
-                    ?: channel?.language?.let {
-                        CanonicalLocaleValue(channel.languageCode ?: "und", it)
-                    }
-                    ?: LocaleNormalizer.defaultLanguageForCountryCode(resolvedCountry.code)
-                    ?: CanonicalLocaleValue("und", "Unknown")
-
-                val averagedRating = raw.ratings.takeIf { it.isNotEmpty() }?.average()
-                    ?.let { kotlin.math.round(it * 10.0) / 10.0 }
-
-                TvProgram(
-                    id = "${raw.channelId}_${raw.startTime.toEpochMilli()}",
-                    sourceId = sourceId,
-                    channelId = raw.channelId,
-                    channelName = channel?.displayName ?: raw.channelId,
-                    channelIconUrl = channel?.iconUrl,
-                    title = raw.title.orEmpty(),
-                    subTitle = raw.subTitle,
-                    description = raw.description,
-                    startTime = raw.startTime,
-                    endTime = raw.endTime,
-                    genres = raw.genres.distinct().ifEmpty { listOf("General") },
-                    language = resolvedLanguage.displayName,
-                    languageCode = resolvedLanguage.code,
-                    country = resolvedCountry.displayName,
-                    countryCode = resolvedCountry.code,
-                    rating = averagedRating,
-                    parentalRating = raw.parentalRating,
-                    posterUrl = raw.posterUrl ?: channel?.iconUrl,
-                    releaseYear = raw.releaseYear,
-                    episodeNum = raw.episodeNum,
-                    directors = raw.directors.distinct(),
-                    actors = raw.actors.distinct(),
-                    isPremiere = raw.isPremiere,
-                    isNew = raw.isNew
+            if (force || hitFirstBatchThreshold || hitSteadyBatchThreshold || hitTimeThreshold) {
+                val batchToEmit = if (batchSize > 0) {
+                    hasEmittedFirstPrograms = true
+                    val out = pendingBatch
+                    pendingBatch = ArrayList(STREAM_BATCH_SIZE)
+                    out
+                } else {
+                    emptyList()
+                }
+                lastEmitTimeMs = nowMs
+                callback(
+                    XmltvStreamUpdate(
+                        channelsCount = channels.size,
+                        programsInWindowCount = materializedPrograms.size,
+                        programsScannedCount = programsScannedCount,
+                        newPrograms = batchToEmit,
+                        bytesRead = bytesReadProvider(),
+                        totalBytes = totalBytes
+                    )
                 )
             }
+        }
+
+        fun flushPendingBatch() {
+            if (onStreamUpdate == null) return
+            if (pendingBatch.isNotEmpty() || channels.isNotEmpty() || programsScannedCount > 0) {
+                maybeEmitProgress(force = true)
+            }
+        }
+
+        private fun materializeProgram(raw: RawProgram): TvProgram {
+            val channel = channels[raw.channelId]
+            val resolvedCountry = LocaleNormalizer.normalizeCountry(raw.countryRaw)
+                ?: channel?.country?.let {
+                    CanonicalLocaleValue(channel.countryCode ?: "INT", it)
+                }
+                ?: LocaleNormalizer.inferCountryFromChannelId(raw.channelId)
+                ?: CanonicalLocaleValue("INT", "International")
+
+            val resolvedLanguage = LocaleNormalizer.normalizeLanguage(raw.languageRaw)
+                ?: LocaleNormalizer.normalizeLanguage(raw.titleLangAttr)
+                ?: LocaleNormalizer.normalizeLanguage(raw.descLangAttr)
+                ?: channel?.language?.let {
+                    CanonicalLocaleValue(channel.languageCode ?: "und", it)
+                }
+                ?: LocaleNormalizer.defaultLanguageForCountryCode(resolvedCountry.code)
+                ?: CanonicalLocaleValue("und", "Unknown")
+
+            val averagedRating = raw.ratings.takeIf { it.isNotEmpty() }?.average()
+                ?.let { kotlin.math.round(it * 10.0) / 10.0 }
+
+            val title = raw.title.orEmpty()
+            val titleHash = title.trim().lowercase().hashCode().toUInt().toString(16)
+
+            return TvProgram(
+                id = "${raw.channelId.lowercase()}_${raw.startTime.toEpochMilli()}_$titleHash",
+                sourceId = sourceId,
+                channelId = raw.channelId,
+                channelName = channel?.displayName ?: raw.channelId,
+                channelIconUrl = channel?.iconUrl,
+                title = title,
+                subTitle = raw.subTitle,
+                description = raw.description,
+                startTime = raw.startTime,
+                endTime = raw.endTime,
+                genres = raw.genres.distinct().ifEmpty { listOf("General") },
+                language = resolvedLanguage.displayName,
+                languageCode = resolvedLanguage.code,
+                country = resolvedCountry.displayName,
+                countryCode = resolvedCountry.code,
+                rating = averagedRating,
+                parentalRating = raw.parentalRating,
+                posterUrl = raw.posterUrl ?: channel?.iconUrl,
+                releaseYear = raw.releaseYear,
+                episodeNum = raw.episodeNum,
+                directors = raw.directors.distinct(),
+                actors = raw.actors.distinct(),
+                isPremiere = raw.isPremiere,
+                isNew = raw.isNew
+            )
+        }
+
+        fun buildResult(): EpgParseResult {
             return EpgParseResult(
                 channels = channels.values.toList(),
-                programs = programs
+                programs = materializedPrograms
             )
         }
     }
@@ -466,21 +588,34 @@ class XmltvParser {
     }
 
     companion object {
+        private const val FIRST_BATCH_SIZE = 20
+        private const val STREAM_BATCH_SIZE = 150
+        private const val PROGRESS_INTERVAL_MS = 350L
+
+        private val REGEX_MULTI_SPACE = Regex("\\s+")
+        private val REGEX_TRAILING_UTC = Regex("(?i)\\s*UTC$")
+        private val REGEX_TRAILING_GMT = Regex("(?i)\\s*GMT$")
+        private val REGEX_TRAILING_Z = Regex("(?i)\\s*Z$")
+        private val REGEX_COLON_OFFSET = Regex("([+-]\\d{2}):(\\d{2})$")
+
         private val FORMAT_WITH_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmmss Z")
         private val FORMAT_COMPACT_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmmssZ")
         private val FORMAT_NO_SECONDS_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmm Z")
         private val FORMAT_NO_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
         private val FORMAT_SHORT_NO_OFFSET = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 
+        /**
+         * Ultra-fast zero-regex XMLTV timestamp parser with fallback for ISO-8601 & exotic formats.
+         * Standard XMLTV timestamps (`YYYYMMDDHHmmss [+-]HHMM`, `YYYYMMDDHHmmss`, `YYYYMMDDHHmm`, etc.)
+         * are parsed directly from ASCII digits with no Regex compilation or thrown exceptions.
+         */
         fun parseXmltvTimestamp(raw: String?): Instant? {
             if (raw.isNullOrBlank()) return null
-            val trimmed = raw.trim()
-                .replace(Regex("\\s+"), " ")
-                .replace(Regex("(?i)\\s*UTC$"), " +0000")
-                .replace(Regex("(?i)\\s*GMT$"), " +0000")
-                .replace(Regex("(?i)\\s*Z$"), " +0000")
 
-            // Fast ISO-8601 fallback (e.g. "2026-12-26T20:30:00Z" or "+02:00")
+            // Fast ASCII path for standard XMLTV format: YYYYMMDDHHmm[ss][ [+-]HH[:]MM | Z | UTC | GMT]
+            fastParseStandardXmltv(raw)?.let { return it }
+
+            // ISO-8601 fallback (e.g. "2026-12-26T20:30:00Z" or "+02:00")
             if ('-' in raw && ('T' in raw || 't' in raw)) {
                 try {
                     return OffsetDateTime.parse(raw.trim()).toInstant()
@@ -488,9 +623,15 @@ class XmltvParser {
                 }
             }
 
-            val normalized = trimmed.replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
+            val trimmed = raw.trim()
+                .replace(REGEX_MULTI_SPACE, " ")
+                .replace(REGEX_TRAILING_UTC, " +0000")
+                .replace(REGEX_TRAILING_GMT, " +0000")
+                .replace(REGEX_TRAILING_Z, " +0000")
 
-            val offsetFormatters = listOf(FORMAT_WITH_OFFSET, FORMAT_COMPACT_OFFSET, FORMAT_NO_SECONDS_OFFSET)
+            val normalized = trimmed.replace(REGEX_COLON_OFFSET, "$1$2")
+
+            val offsetFormatters = arrayOf(FORMAT_WITH_OFFSET, FORMAT_COMPACT_OFFSET, FORMAT_NO_SECONDS_OFFSET)
             for (fmt in offsetFormatters) {
                 try {
                     return ZonedDateTime.parse(normalized, fmt).toInstant()
@@ -498,7 +639,7 @@ class XmltvParser {
                 }
             }
 
-            val localFormatters = listOf(FORMAT_NO_OFFSET, FORMAT_SHORT_NO_OFFSET)
+            val localFormatters = arrayOf(FORMAT_NO_OFFSET, FORMAT_SHORT_NO_OFFSET)
             for (fmt in localFormatters) {
                 try {
                     return LocalDateTime.parse(normalized, fmt).toInstant(ZoneOffset.UTC)
@@ -506,6 +647,87 @@ class XmltvParser {
                 }
             }
             return null
+        }
+
+        private fun fastParseStandardXmltv(raw: String): Instant? {
+            var start = 0
+            var end = raw.length
+            while (start < end && raw[start] <= ' ') start++
+            while (end > start && raw[end - 1] <= ' ') end--
+            val len = end - start
+            if (len < 12) return null
+
+            val year = parseDigits(raw, start, 4)
+            val month = parseDigits(raw, start + 4, 2)
+            val day = parseDigits(raw, start + 6, 2)
+            val hour = parseDigits(raw, start + 8, 2)
+            val minute = parseDigits(raw, start + 10, 2)
+            if (year < 1970 || month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) {
+                return null
+            }
+
+            var pos = start + 12
+            val second: Int
+            if (pos + 2 <= end && raw[pos] in '0'..'9' && raw[pos + 1] in '0'..'9') {
+                second = (raw[pos] - '0') * 10 + (raw[pos + 1] - '0')
+                if (second !in 0..59) return null
+                pos += 2
+            } else {
+                second = 0
+            }
+
+            // Skip optional spaces between date/time and timezone offset
+            while (pos < end && raw[pos] <= ' ') pos++
+
+            val offsetSeconds: Int = if (pos >= end) {
+                0
+            } else {
+                val c = raw[pos]
+                when {
+                    c == '+' || c == '-' -> {
+                        val sign = if (c == '+') 1 else -1
+                        pos++
+                        val offHours = parseDigits(raw, pos, 2)
+                        if (offHours !in 0..18) return null
+                        pos += 2
+                        if (pos < end && raw[pos] == ':') pos++
+                        val offMins = if (pos + 2 <= end) {
+                            val m = parseDigits(raw, pos, 2)
+                            if (m !in 0..59) return null
+                            pos += 2
+                            m
+                        } else {
+                            0
+                        }
+                        if (pos != end) return null
+                        sign * (offHours * 3600 + offMins * 60)
+                    }
+                    (c == 'Z' || c == 'z') && pos + 1 == end -> 0
+                    (end - pos == 3) && (
+                        raw.regionMatches(pos, "UTC", 0, 3, ignoreCase = true) ||
+                            raw.regionMatches(pos, "GMT", 0, 3, ignoreCase = true)
+                        ) -> 0
+                    else -> return null
+                }
+            }
+
+            return try {
+                LocalDateTime.of(year, month, day, hour, minute, second)
+                    .toInstant(ZoneOffset.ofTotalSeconds(offsetSeconds))
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun parseDigits(s: String, offset: Int, count: Int): Int {
+            if (offset + count > s.length) return -1
+            var acc = 0
+            for (i in 0 until count) {
+                val d = s[offset + i] - '0'
+                if (d !in 0..9) return -1
+                acc = acc * 10 + d
+            }
+            return acc
         }
 
         fun parseStarRating(raw: String?): Double? {

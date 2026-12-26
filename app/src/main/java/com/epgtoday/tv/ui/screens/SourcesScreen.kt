@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.epgtoday.tv.data.SourceSyncPhase
+import com.epgtoday.tv.data.SourceSyncProgress
 import com.epgtoday.tv.model.EpgSource
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
 import com.epgtoday.tv.ui.MainUiState
@@ -53,6 +56,8 @@ import com.epgtoday.tv.ui.components.StatusPill
 import com.epgtoday.tv.ui.components.TvSelectableChip
 import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.components.UniversalPrimaryButton
+import com.epgtoday.tv.ui.formatByteSize
+import com.epgtoday.tv.ui.formatCompactCount
 import com.epgtoday.tv.ui.theme.TvPalette
 import java.time.Instant
 import java.time.ZoneId
@@ -93,7 +98,8 @@ fun SourcesScreen(
     onRetrySource: (String) -> Unit,
     onToggleSource: (String) -> Unit,
     onRemoveSource: (String) -> Unit,
-    onRefreshAll: () -> Unit
+    onRefreshAll: () -> Unit,
+    onCancelSync: () -> Unit
 ) {
     val adaptive = LocalAdaptiveLayout.current
     val focusManager = LocalFocusManager.current
@@ -129,17 +135,22 @@ fun SourcesScreen(
                         style = MaterialTheme.typography.headlineMedium.copy(fontSize = 22.sp)
                     )
                     Text(
-                        text = "Add one or more XMLTV EPG URLs (.xml or .xml.gz). Enabled feeds are parsed concurrently.",
+                        text = "Add one or more XMLTV EPG URLs (.xml or .xml.gz). Feeds stream continuously as they parse.",
                         color = TvPalette.TextMuted,
                         fontSize = 12.sp
                     )
-                    UniversalPrimaryButton(
-                        onClick = onRefreshAll,
-                        enabled = !state.isSyncing
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (state.isSyncing) "Syncing..." else "Refresh All Feeds", fontWeight = FontWeight.Bold)
+                    if (state.isSyncing) {
+                        UniversalOutlinedButton(onClick = onCancelSync) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Stop Sync", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        UniversalPrimaryButton(onClick = onRefreshAll) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Refresh All Feeds", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             } else {
@@ -154,19 +165,24 @@ fun SourcesScreen(
                             style = MaterialTheme.typography.headlineMedium
                         )
                         Text(
-                            text = "Add one or more XMLTV EPG URLs (.xml or .xml.gz). All enabled feeds are parsed concurrently and merged.",
+                            text = "Add one or more XMLTV EPG URLs (.xml or .xml.gz). All enabled feeds stream concurrently and update live.",
                             color = TvPalette.TextMuted,
                             fontSize = 13.sp
                         )
                     }
 
-                    UniversalPrimaryButton(
-                        onClick = onRefreshAll,
-                        enabled = !state.isSyncing
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (state.isSyncing) "Syncing..." else "Refresh All Feeds", fontWeight = FontWeight.Bold)
+                    if (state.isSyncing) {
+                        UniversalOutlinedButton(onClick = onCancelSync) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Stop Sync", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        UniversalPrimaryButton(onClick = onRefreshAll) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Refresh All Feeds", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -313,6 +329,7 @@ fun SourcesScreen(
         items(state.sources, key = { it.id }) { source ->
             SourceRowCard(
                 source = source,
+                liveProgress = state.sourceProgress[source.id],
                 zoneId = state.localZoneId,
                 compact = adaptive.isCompactPhone,
                 isSyncing = state.isSyncing,
@@ -331,6 +348,7 @@ fun SourcesScreen(
 @Composable
 private fun SourceRowCard(
     source: EpgSource,
+    liveProgress: SourceSyncProgress?,
     zoneId: ZoneId,
     compact: Boolean,
     isSyncing: Boolean,
@@ -345,13 +363,41 @@ private fun SourceRowCard(
     var editUrl by remember(source.id, source.url) { mutableStateOf(source.url) }
     var editError by remember(source.id) { mutableStateOf<String?>(null) }
 
+    val isLiveSyncing = liveProgress != null &&
+        (liveProgress.phase == SourceSyncPhase.CONNECTING || liveProgress.phase == SourceSyncPhase.PARSING)
+
     val statusLine = when {
+        liveProgress?.phase == SourceSyncPhase.CONNECTING -> "Connecting to EPG server..."
+        liveProgress?.phase == SourceSyncPhase.PARSING -> {
+            val parts = mutableListOf<String>()
+            if (liveProgress.totalBytes != null && liveProgress.totalBytes > 0L) {
+                parts.add("${formatByteSize(liveProgress.bytesRead)} / ${formatByteSize(liveProgress.totalBytes)}")
+            } else if (liveProgress.bytesRead > 0L) {
+                parts.add(formatByteSize(liveProgress.bytesRead))
+            }
+            parts.add("${formatCompactCount(liveProgress.channelsFound)} channels")
+            parts.add("${formatCompactCount(liveProgress.programsFound)} today's shows")
+            if (liveProgress.programsScanned > liveProgress.programsFound) {
+                parts.add("${formatCompactCount(liveProgress.programsScanned)} scanned")
+            }
+            "Streaming live • ${parts.joinToString(" • ")}"
+        }
         source.lastError != null -> "Error: ${source.lastError}"
         source.lastSyncedEpochMillis != null -> {
             val syncedAt = SYNC_FMT.format(Instant.ofEpochMilli(source.lastSyncedEpochMillis).atZone(zoneId))
-            "${source.channelCount} channels  •  ${source.programCount} programs  •  Synced at $syncedAt"
+            "${formatCompactCount(source.channelCount)} channels  •  ${formatCompactCount(source.programCount)} programs  •  Synced at $syncedAt"
         }
         else -> "Pending sync"
+    }
+
+    val statusColor = when {
+        isLiveSyncing -> TvPalette.Accent
+        source.lastError != null -> TvPalette.DangerRed
+        else -> TvPalette.TextMuted
+    }
+
+    val liveFraction = liveProgress?.let { p ->
+        p.totalBytes?.takeIf { it > 0L }?.let { (p.bytesRead.toFloat() / it.toFloat()).coerceIn(0f, 1f) }
     }
 
     fun submitEdit() {
@@ -419,10 +465,7 @@ private fun SourceRowCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                UniversalPrimaryButton(
-                    onClick = ::submitEdit,
-                    enabled = !isSyncing
-                ) {
+                UniversalPrimaryButton(onClick = ::submitEdit) {
                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Save & Sync", fontWeight = FontWeight.Bold)
@@ -510,22 +553,46 @@ private fun SourceRowCard(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(text = source.name, style = MaterialTheme.typography.titleMedium)
-            SourceStatusBadge(source)
+            SourceStatusBadge(source, liveProgress)
         }
         Text(text = source.url, color = TvPalette.Accent, fontSize = 12.sp)
         Text(
             text = statusLine,
-            color = if (source.lastError != null) TvPalette.DangerRed else TvPalette.TextMuted,
+            color = statusColor,
             fontSize = 12.sp
         )
+        if (isLiveSyncing) {
+            if (liveFraction != null) {
+                LinearProgressIndicator(
+                    progress = { liveFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = TvPalette.Accent,
+                    trackColor = TvPalette.SurfaceHighlight
+                )
+            } else {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = TvPalette.Accent,
+                    trackColor = TvPalette.SurfaceHighlight
+                )
+            }
+        }
         ActionButtons()
     }
 }
 
 @Composable
-private fun SourceStatusBadge(source: EpgSource) {
+private fun SourceStatusBadge(source: EpgSource, liveProgress: SourceSyncProgress?) {
     when {
         !source.enabled -> StatusPill("DISABLED", TvPalette.TextMuted)
+        liveProgress?.phase == SourceSyncPhase.CONNECTING -> StatusPill("CONNECTING", TvPalette.Accent)
+        liveProgress?.phase == SourceSyncPhase.PARSING -> StatusPill("STREAMING", TvPalette.Accent)
         source.lastError != null -> StatusPill("SYNC ERROR", TvPalette.DangerRed)
         source.lastSyncedEpochMillis != null -> StatusPill("ACTIVE", TvPalette.LiveGreen)
     }

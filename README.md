@@ -7,15 +7,16 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.3`, SHA-256: `6816ca6e30f5b26be19679c45fdac5d6584dcff66c9d579f0114d094a4ef9c77`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.4`, SHA-256: `60c74e53898ebd30fc15f5d69b713d51ace1b349165aa0a25831941fc43a1e96`)
 
 ## Key Features
 
 - **Universal Google TV + Android Phone Support**:
   - Single APK (`leanback` and `touchscreen` both optional, supports both `LEANBACK_LAUNCHER` and `LAUNCHER`).
   - Left D-pad navigation rail + 3-column 10-foot shelves on Google TV; adaptive bottom navigation bar + responsive portrait/landscape grids on phones.
-- **Multi-Source XMLTV EPG Parser**:
-  - Add, edit inline, retry, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml` and `.xml.gz` auto-detected by GZIP magic bytes) concurrently.
+- **Multi-Source Streaming XMLTV EPG Parser**:
+  - Add, edit inline, retry, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml`, `.xml.gz`, and `.zip` auto-detected by magic bytes) concurrently.
+  - Streams large EPG feeds continuously with live download/channel/program progress, instant Stop/cancellation, and non-blocking navigation so recommendations populate as broadcasts arrive.
   - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates overlapping broadcasts keeping the richest metadata.
   - Ships with a built-in today-anchored demo feed so you can explore right away.
 - **Today's Recommendations Engine**:
