@@ -128,5 +128,8 @@ data class ProgramFilterState(
 
 data class EpgParseResult(
     val channels: List<EpgChannel>,
-    val programs: List<TvProgram>
+    val programs: List<TvProgram>,
+    val totalChannelCount: Int = channels.size,
+    val totalProgramsInWindow: Int = programs.size,
+    val totalProgramsScanned: Int = programs.size
 )

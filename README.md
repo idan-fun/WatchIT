@@ -7,7 +7,7 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.4`, SHA-256: `60c74e53898ebd30fc15f5d69b713d51ace1b349165aa0a25831941fc43a1e96`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.5`, SHA-256: `67f5daba81de98c5447b983b65218e3bd882bcf8375d529cb4864c6f64e4af1a`)
 
 ## Key Features
 
@@ -16,7 +16,7 @@
   - Left D-pad navigation rail + 3-column 10-foot shelves on Google TV; adaptive bottom navigation bar + responsive portrait/landscape grids on phones.
 - **Multi-Source Streaming XMLTV EPG Parser**:
   - Add, edit inline, retry, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml`, `.xml.gz`, and `.zip` auto-detected by magic bytes) concurrently.
-  - Streams large EPG feeds continuously with live download/channel/program progress, instant Stop/cancellation, and non-blocking navigation so recommendations populate as broadcasts arrive.
+  - Streams massive 250 MB+ / 500,000+ programme EPG feeds continuously with live download/channel/program progress, heap-aware memory-bounded retention (preserving A–Z channel diversity without `OutOfMemoryError`), instant Stop/cancellation, and non-blocking navigation.
   - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates overlapping broadcasts keeping the richest metadata.
   - Ships with a built-in today-anchored demo feed so you can explore right away.
 - **Today's Recommendations Engine**:

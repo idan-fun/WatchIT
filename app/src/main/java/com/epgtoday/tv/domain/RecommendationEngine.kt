@@ -131,25 +131,24 @@ class RecommendationEngine {
     }
 
     fun extractFacets(programs: List<TvProgram>): AvailableFilterFacets {
-        val languages = programs.map { it.language }
-            .filter { it.isNotBlank() && it != "Unknown" }
-            .distinct()
-            .sorted()
+        val languages = HashSet<String>(32)
+        val countries = HashSet<String>(64)
+        val genres = HashSet<String>(48)
 
-        val countries = programs.map { it.country }
-            .filter { it.isNotBlank() && it != "International" }
-            .distinct()
-            .sorted()
-
-        val genres = programs.flatMap { it.genres }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .sorted()
+        for (p in programs) {
+            val lang = p.language
+            if (lang.isNotBlank() && lang != "Unknown") languages.add(lang)
+            val country = p.country
+            if (country.isNotBlank() && country != "International") countries.add(country)
+            for (g in p.genres) {
+                if (g.isNotBlank()) genres.add(g)
+            }
+        }
 
         return AvailableFilterFacets(
-            languages = languages,
-            countries = countries,
-            genres = genres
+            languages = languages.sorted(),
+            countries = countries.sorted(),
+            genres = genres.sorted()
         )
     }
 

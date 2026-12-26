@@ -382,7 +382,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 repository.streamFetchAndParseSources(sources, now = now, zoneId = zoneId)
                     .collect { progress ->
-                        val previousCount = cachedRawPrograms.size
+                        val previousPrograms = cachedRawPrograms
+                        val hadProgramsBefore = previousPrograms.isNotEmpty()
                         cachedRawPrograms = progress.programs
 
                         val summary = if (progress.isFinished) null else buildSyncSummary(progress)
@@ -395,6 +396,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             when {
                                 failedCount > 0 -> "$failedCount EPG source(s) had sync errors."
                                 progress.programs.isEmpty() -> "No programs loaded. Enable or add an XMLTV EPG link."
+                                progress.trimmedForMemory ->
+                                    "Large EPG optimized for device memory — showing ${formatCompactCount(progress.programs.size)} live & upcoming shows from ${formatCompactCount(progress.totalProgramsInWindowSeen)} today across ${formatCompactCount(progress.totalChannels)} channels."
                                 else -> null
                             }
                         } else {
@@ -422,8 +425,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (progress.isFinished) {
                             preferencesStore.saveSources(progress.updatedSources)
                             recomputeRecommendations(forceImmediate = true)
-                        } else if (progress.programs.size != previousCount) {
-                            val isFirstBatch = previousCount == 0 && progress.programs.isNotEmpty()
+                        } else if (progress.programs !== previousPrograms) {
+                            val isFirstBatch = !hadProgramsBefore && progress.programs.isNotEmpty()
                             recomputeRecommendations(forceImmediate = isFirstBatch)
                         }
                     }

@@ -247,4 +247,50 @@ class EpgRepositoryTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `bounds memory on huge feeds by evicting ended broadcasts and keeping A-Z channel diversity`() = runTest {
+        val server = MockWebServer()
+        // 300 channels x 4 shows today (2 ended earlier, 2 live/upcoming) = 1,200 today programmes
+        val hugeXml = buildString(256 * 1024) {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><tv>")
+            for (c in 1..300) {
+                append("<channel id=\"CH$c.us\"><display-name>Channel $c</display-name></channel>")
+            }
+            for (c in 1..300) {
+                // 2 ended shows earlier today (08:00-09:00, 09:00-10:00)
+                append("<programme start=\"20261226080000 +0000\" stop=\"20261226090000 +0000\" channel=\"CH$c.us\"><title>Old Morning $c</title></programme>")
+                append("<programme start=\"20261226090000 +0000\" stop=\"20261226100000 +0000\" channel=\"CH$c.us\"><title>Old Late Morning $c</title></programme>")
+                // 1 live show right now (13:30-15:00)
+                append("<programme start=\"20261226133000 +0000\" stop=\"20261226150000 +0000\" channel=\"CH$c.us\"><title>Live Show $c</title><star-rating><value>8.5/10</value></star-rating></programme>")
+                // 1 prime-time upcoming show (20:00-21:00)
+                append("<programme start=\"20261226200000 +0000\" stop=\"20261226210000 +0000\" channel=\"CH$c.us\"><title>Prime Show $c</title></programme>")
+            }
+            append("</tv>")
+        }
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(hugeXml))
+        server.start()
+        try {
+            // Tight cap of 400 programs forces memory-bounded eviction
+            val repo = EpgRepository(maxProgramsInMemory = 400)
+            val now = Instant.parse("2026-12-26T14:00:00Z")
+            val result = repo.fetchAndParseSources(
+                sources = listOf(EpgSource(id = "huge", name = "Huge Feed", url = server.url("/huge.xml").toString())),
+                now = now,
+                zoneId = ZoneId.of("UTC")
+            )
+
+            assertNull("Expected no OOM/error, got: ${result.updatedSources.first().lastError}", result.updatedSources.first().lastError)
+            assertEquals(true, result.trimmedForMemory)
+            assertEquals(300, result.totalChannels)
+            assertEquals(true, result.programs.size <= 400)
+            // Ended shows should have been evicted in favor of live & upcoming broadcasts
+            assertEquals(0, result.programs.count { it.hasEndedAt(now) })
+            // Late channels near end of feed (CH250..CH300) should still be represented!
+            assertEquals(true, result.programs.any { it.channelId == "CH300.us" })
+        } finally {
+            server.shutdown()
+        }
+    }
 }

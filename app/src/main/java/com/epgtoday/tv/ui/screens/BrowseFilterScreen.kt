@@ -334,24 +334,31 @@ fun BrowseFilterScreen(
             }
         } else {
             val cols = adaptive.gridColumns.coerceAtLeast(1)
-            val rows = results.chunked(cols)
-            items(rows) { rowItems ->
+            val rowCount = (results.size + cols - 1) / cols
+            items(
+                count = rowCount,
+                key = { rowIndex -> "row_${rowIndex}_${results[rowIndex * cols].program.id}" }
+            ) { rowIndex ->
+                val startIdx = rowIndex * cols
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    rowItems.forEach { rec ->
-                        ProgramCard(
-                            recommended = rec,
-                            now = state.now,
-                            zoneId = state.localZoneId,
-                            cardWidth = null,
-                            onClick = { onSelectProgram(rec) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    repeat(cols - rowItems.size) {
-                        Spacer(Modifier.weight(1f))
+                    for (c in 0 until cols) {
+                        val idx = startIdx + c
+                        if (idx < results.size) {
+                            val rec = results[idx]
+                            ProgramCard(
+                                recommended = rec,
+                                now = state.now,
+                                zoneId = state.localZoneId,
+                                cardWidth = null,
+                                onClick = { onSelectProgram(rec) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             }

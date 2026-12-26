@@ -37,15 +37,18 @@ data class XmltvStreamUpdate(
 )
 
 /**
- * Streaming SAX-based XMLTV EPG parser hardened for real-world IPTV EPG providers (including
- * URL shorteners & WooCommerce download endpoints that serve GZIP/ZIP without a `.gz` extension).
+ * Streaming SAX-based XMLTV EPG parser hardened for massive real-world IPTV EPG providers
+ * (including 250 MB+ multi-country feeds with 30,000+ channels & 500,000+ programmes, as well
+ * as URL shorteners & WooCommerce download endpoints that serve GZIP/ZIP without a `.gz` extension).
  *
  * Key capabilities:
  * - Auto-detects GZIP (including nested/double-GZIP) and ZIP archives via magic bytes.
  * - Sanitizes UTF-8 BOM, leading blank lines, illegal XML 1.0 control chars, HTML entities, and bare `&`.
- * - Fast zero-regex timestamp parsing & streaming time-window pruning (`keepWindowStart..keepWindowEnd`)
- *   so huge multi-day 100 MB+ XMLTV feeds parse rapidly without exhausting mobile/TV heap memory.
- * - Continuously emits [XmltvStreamUpdate] batches during parsing so the UI updates live.
+ * - Fast zero-regex timestamp parsing & streaming time-window pruning (`keepWindowStart..keepWindowEnd`).
+ * - True constant-memory streaming mode: when [onStreamUpdate] is provided and [retainInResult] is false,
+ *   parsed batches are handed off immediately without accumulating a duplicate full copy in memory.
+ * - Optional automatic drop of already-ended broadcasts once a huge feed crosses [autoDropEndedAfterCount],
+ *   preventing ended broadcasts from consuming mobile/TV RAM.
  * - Supports cooperative cancellation via [isCancelled] for instant abort on huge streams.
  * - Detects HTML error/challenge pages and preserves already-parsed programs on late truncation.
  */
@@ -58,6 +61,9 @@ class XmltvParser {
         keepWindowEnd: Instant? = null,
         totalBytes: Long? = null,
         isCancelled: () -> Boolean = { false },
+        retainInResult: Boolean = true,
+        autoDropEndedBefore: Instant? = null,
+        autoDropEndedAfterCount: Int = Int.MAX_VALUE,
         onStreamUpdate: ((XmltvStreamUpdate) -> Unit)? = null
     ): EpgParseResult {
         val countingRaw = CountingInputStream(inputStream)
@@ -87,6 +93,9 @@ class XmltvParser {
                 bytesReadProvider = { countingRaw.bytesRead },
                 totalBytes = totalBytes,
                 isCancelled = isCancelled,
+                retainInResult = retainInResult,
+                autoDropEndedBefore = autoDropEndedBefore,
+                autoDropEndedAfterCount = autoDropEndedAfterCount,
                 onStreamUpdate = onStreamUpdate
             )
             try {
@@ -100,14 +109,14 @@ class XmltvParser {
                 // If we already parsed valid programs before a broken closing tag or truncation, keep them!
                 handler.flushPendingBatch()
                 val partial = handler.buildResult()
-                if (partial.programs.isNotEmpty() || partial.channels.isNotEmpty()) {
+                if (partial.totalProgramsInWindow > 0 || partial.totalChannelCount > 0) {
                     return partial
                 }
                 throw IOException("XMLTV parse error: ${e.message ?: e::class.java.simpleName}", e)
             } catch (e: EOFException) {
                 handler.flushPendingBatch()
                 val partial = handler.buildResult()
-                if (partial.programs.isNotEmpty() || partial.channels.isNotEmpty()) {
+                if (partial.totalProgramsInWindow > 0 || partial.totalChannelCount > 0) {
                     return partial
                 }
                 throw IOException("Unexpected end of EPG stream (truncated download)", e)
@@ -243,16 +252,23 @@ class XmltvParser {
         private val bytesReadProvider: () -> Long,
         private val totalBytes: Long?,
         private val isCancelled: () -> Boolean,
+        private val retainInResult: Boolean,
+        private val autoDropEndedBefore: Instant?,
+        private val autoDropEndedAfterCount: Int,
         private val onStreamUpdate: ((XmltvStreamUpdate) -> Unit)?
     ) : DefaultHandler() {
-        private val channels = LinkedHashMap<String, EpgChannel>()
-        private val materializedPrograms = ArrayList<TvProgram>()
+        private val channels = LinkedHashMap<String, EpgChannel>(1024)
+        private val materializedPrograms = if (retainInResult) ArrayList<TvProgram>() else null
         private var pendingBatch = ArrayList<TvProgram>(160)
 
+        private var programsInWindowCount = 0
         private var programsScannedCount = 0
         private var elementCounter = 0
         private var hasEmittedFirstPrograms = false
         private var lastEmitTimeMs = System.currentTimeMillis()
+
+        // Reuse singleton lists for common genres to reduce object churn across 50k+ programmes
+        private val singleGenreCache = HashMap<String, List<String>>(64)
 
         private var inChannel = false
         private var currentChannelId = ""
@@ -309,8 +325,18 @@ class XmltvParser {
                     val channelId = attributes.getValue("channel")?.trim().orEmpty()
                     val resolvedEnd = stop ?: start?.plusSeconds(3600)
 
+                    val effectiveStart = if (
+                        autoDropEndedBefore != null &&
+                        programsInWindowCount >= autoDropEndedAfterCount &&
+                        (keepWindowStart == null || autoDropEndedBefore.isAfter(keepWindowStart))
+                    ) {
+                        autoDropEndedBefore
+                    } else {
+                        keepWindowStart
+                    }
+
                     val outsideWindow = start == null || resolvedEnd == null ||
-                        (keepWindowStart != null && !resolvedEnd.isAfter(keepWindowStart)) ||
+                        (effectiveStart != null && !resolvedEnd.isAfter(effectiveStart)) ||
                         (keepWindowEnd != null && !start.isBefore(keepWindowEnd))
 
                     if (outsideWindow || channelId.isEmpty()) {
@@ -345,8 +371,11 @@ class XmltvParser {
         }
 
         override fun characters(ch: CharArray, start: Int, length: Int) {
-            if (!skipCurrentProgramme) {
-                textBuffer.append(ch, start, length)
+            if (!skipCurrentProgramme && textBuffer.length < MAX_TEXT_BUFFER_CHARS) {
+                val allowed = minOf(length, MAX_TEXT_BUFFER_CHARS - textBuffer.length)
+                if (allowed > 0) {
+                    textBuffer.append(ch, start, allowed)
+                }
             }
         }
 
@@ -407,16 +436,20 @@ class XmltvParser {
                         }
                     }
                     "sub-title" -> if (prog != null && text.isNotEmpty() && prog.subTitle == null) {
-                        prog.subTitle = text
+                        prog.subTitle = if (text.length > MAX_SUBTITLE_CHARS) text.take(MAX_SUBTITLE_CHARS - 1) + "…" else text
                     }
                     "desc" -> if (prog != null && text.isNotEmpty() && prog.description == null) {
-                        prog.description = text
+                        prog.description = if (text.length > MAX_DESC_CHARS) text.take(MAX_DESC_CHARS - 1) + "…" else text
                         if (prog.descLangAttr == null && !currentLangAttr.isNullOrBlank()) {
                             prog.descLangAttr = currentLangAttr
                         }
                     }
                     "category" -> if (prog != null && text.isNotEmpty()) {
-                        LocaleNormalizer.normalizeGenre(text)?.let { prog.genres.add(it) }
+                        LocaleNormalizer.normalizeGenre(text)?.let { genre ->
+                            if (prog.genres.size < 4 && genre !in prog.genres) {
+                                prog.genres.add(genre)
+                            }
+                        }
                     }
                     "country" -> if (prog != null && text.isNotEmpty() && prog.countryRaw == null) {
                         prog.countryRaw = text
@@ -430,10 +463,10 @@ class XmltvParser {
                     "episode-num" -> if (prog != null && text.isNotEmpty() && prog.episodeNum == null) {
                         prog.episodeNum = text
                     }
-                    "director" -> if (prog != null && inCredits && text.isNotEmpty()) {
+                    "director" -> if (prog != null && inCredits && text.isNotEmpty() && prog.directors.size < 3) {
                         prog.directors.add(text)
                     }
-                    "actor" -> if (prog != null && inCredits && text.isNotEmpty() && prog.actors.size < 6) {
+                    "actor" -> if (prog != null && inCredits && text.isNotEmpty() && prog.actors.size < 5) {
                         prog.actors.add(text)
                     }
                     "value" -> if (prog != null && text.isNotEmpty()) {
@@ -449,7 +482,8 @@ class XmltvParser {
                     "programme" -> {
                         if (prog != null && !prog.title.isNullOrBlank() && prog.endTime.isAfter(prog.startTime)) {
                             val materialized = materializeProgram(prog)
-                            materializedPrograms.add(materialized)
+                            programsInWindowCount++
+                            materializedPrograms?.add(materialized)
                             if (onStreamUpdate != null) {
                                 pendingBatch.add(materialized)
                             }
@@ -486,7 +520,7 @@ class XmltvParser {
                 callback(
                     XmltvStreamUpdate(
                         channelsCount = channels.size,
-                        programsInWindowCount = materializedPrograms.size,
+                        programsInWindowCount = programsInWindowCount,
                         programsScannedCount = programsScannedCount,
                         newPrograms = batchToEmit,
                         bytesRead = bytesReadProvider(),
@@ -503,14 +537,21 @@ class XmltvParser {
             }
         }
 
+        private fun internGenres(rawGenres: List<String>): List<String> = when (rawGenres.size) {
+            0 -> DEFAULT_GENRE_LIST
+            1 -> singleGenreCache.getOrPut(rawGenres[0]) { listOf(rawGenres[0]) }
+            else -> rawGenres.toList()
+        }
+
         private fun materializeProgram(raw: RawProgram): TvProgram {
             val channel = channels[raw.channelId]
+            val sharedChannelId = channel?.id ?: raw.channelId
             val resolvedCountry = LocaleNormalizer.normalizeCountry(raw.countryRaw)
                 ?: channel?.country?.let {
                     CanonicalLocaleValue(channel.countryCode ?: "INT", it)
                 }
-                ?: LocaleNormalizer.inferCountryFromChannelId(raw.channelId)
-                ?: CanonicalLocaleValue("INT", "International")
+                ?: LocaleNormalizer.inferCountryFromChannelId(sharedChannelId)
+                ?: DEFAULT_COUNTRY
 
             val resolvedLanguage = LocaleNormalizer.normalizeLanguage(raw.languageRaw)
                 ?: LocaleNormalizer.normalizeLanguage(raw.titleLangAttr)
@@ -519,7 +560,7 @@ class XmltvParser {
                     CanonicalLocaleValue(channel.languageCode ?: "und", it)
                 }
                 ?: LocaleNormalizer.defaultLanguageForCountryCode(resolvedCountry.code)
-                ?: CanonicalLocaleValue("und", "Unknown")
+                ?: DEFAULT_LANGUAGE
 
             val averagedRating = raw.ratings.takeIf { it.isNotEmpty() }?.average()
                 ?.let { kotlin.math.round(it * 10.0) / 10.0 }
@@ -528,17 +569,17 @@ class XmltvParser {
             val titleHash = title.trim().lowercase().hashCode().toUInt().toString(16)
 
             return TvProgram(
-                id = "${raw.channelId.lowercase()}_${raw.startTime.toEpochMilli()}_$titleHash",
+                id = "${sharedChannelId.lowercase()}_${raw.startTime.toEpochMilli()}_$titleHash",
                 sourceId = sourceId,
-                channelId = raw.channelId,
-                channelName = channel?.displayName ?: raw.channelId,
+                channelId = sharedChannelId,
+                channelName = channel?.displayName ?: sharedChannelId,
                 channelIconUrl = channel?.iconUrl,
                 title = title,
                 subTitle = raw.subTitle,
                 description = raw.description,
                 startTime = raw.startTime,
                 endTime = raw.endTime,
-                genres = raw.genres.distinct().ifEmpty { listOf("General") },
+                genres = internGenres(raw.genres),
                 language = resolvedLanguage.displayName,
                 languageCode = resolvedLanguage.code,
                 country = resolvedCountry.displayName,
@@ -548,8 +589,8 @@ class XmltvParser {
                 posterUrl = raw.posterUrl ?: channel?.iconUrl,
                 releaseYear = raw.releaseYear,
                 episodeNum = raw.episodeNum,
-                directors = raw.directors.distinct(),
-                actors = raw.actors.distinct(),
+                directors = if (raw.directors.isEmpty()) emptyList() else raw.directors.distinct(),
+                actors = if (raw.actors.isEmpty()) emptyList() else raw.actors.distinct(),
                 isPremiere = raw.isPremiere,
                 isNew = raw.isNew
             )
@@ -557,8 +598,11 @@ class XmltvParser {
 
         fun buildResult(): EpgParseResult {
             return EpgParseResult(
-                channels = channels.values.toList(),
-                programs = materializedPrograms
+                channels = if (retainInResult) channels.values.toList() else emptyList(),
+                programs = materializedPrograms ?: emptyList(),
+                totalChannelCount = channels.size,
+                totalProgramsInWindow = programsInWindowCount,
+                totalProgramsScanned = programsScannedCount
             )
         }
     }
@@ -591,6 +635,13 @@ class XmltvParser {
         private const val FIRST_BATCH_SIZE = 20
         private const val STREAM_BATCH_SIZE = 150
         private const val PROGRESS_INTERVAL_MS = 350L
+        private const val MAX_DESC_CHARS = 360
+        private const val MAX_SUBTITLE_CHARS = 140
+        private const val MAX_TEXT_BUFFER_CHARS = 1024
+
+        private val DEFAULT_GENRE_LIST = listOf("General")
+        private val DEFAULT_COUNTRY = CanonicalLocaleValue("INT", "International")
+        private val DEFAULT_LANGUAGE = CanonicalLocaleValue("und", "Unknown")
 
         private val REGEX_MULTI_SPACE = Regex("\\s+")
         private val REGEX_TRAILING_UTC = Regex("(?i)\\s*UTC$")

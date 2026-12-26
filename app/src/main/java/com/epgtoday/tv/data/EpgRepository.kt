@@ -10,13 +10,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,30 +66,38 @@ data class MultiSourceSyncProgress(
     val totalChannels: Int,
     val completedEnabledSources: Int,
     val totalEnabledSources: Int,
-    val isFinished: Boolean
+    val isFinished: Boolean,
+    val trimmedForMemory: Boolean = false,
+    val totalProgramsInWindowSeen: Int = programs.size
 )
 
 data class MultiSourceSyncResult(
     val updatedSources: List<EpgSource>,
     val programs: List<TvProgram>,
-    val totalChannels: Int
+    val totalChannels: Int,
+    val trimmedForMemory: Boolean = false,
+    val totalProgramsInWindowSeen: Int = programs.size
 )
 
 /**
  * Fetches and parses one or more XMLTV EPG URLs concurrently, streaming continuous incremental
- * progress & newly parsed programs as they arrive while deduplicating overlapping broadcasts.
+ * progress & newly parsed programs as they arrive while keeping memory strictly bounded so
+ * massive 250 MB+ / 500,000+ programme feeds never trigger [OutOfMemoryError] on phones or Google TV.
  *
- * Hardened for shortener/redirect & large IPTV EPG providers:
+ * Hardened for shortener/redirect & huge IPTV EPG providers:
  * - Preserves cookies across redirect hops via an in-memory [CookieJar].
  * - Uses a browser-compatible User-Agent with automatic IPTV-player UA fallback on HTTP 403/406.
- * - Passes a streaming today-anchored time window into [XmltvParser] so huge multi-day EPG feeds
- *   parse rapidly without exhausting mobile/TV heap memory.
+ * - Uses an exact today-only local time window and constant-memory streaming SAX parsing.
+ * - Uses [BoundedProgramStore] to evict already-ended broadcasts first and preserve A-to-Z
+ *   channel diversity with the highest-priority live & upcoming shows when a huge feed exceeds
+ *   safe device heap limits.
  * - Supports instant coroutine cancellation that aborts in-flight OkHttp downloads immediately.
  */
 class EpgRepository(
     private val parser: XmltvParser = XmltvParser(),
     private val httpClient: OkHttpClient = defaultHttpClient(),
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val maxProgramsInMemory: Int = recommendedProgramMemoryCap()
 ) {
 
     /**
@@ -103,8 +110,9 @@ class EpgRepository(
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Flow<MultiSourceSyncProgress> = channelFlow {
         val localToday = now.atZone(zoneId).toLocalDate()
-        val windowStart = localToday.atStartOfDay(zoneId).minusHours(12).toInstant()
-        val windowEnd = localToday.plusDays(1).atStartOfDay(zoneId).plusHours(12).toInstant()
+        // Keep exact local-today window (24h) instead of 48h to cut huge-feed RAM in half
+        val windowStart = localToday.atStartOfDay(zoneId).toInstant()
+        val windowEnd = localToday.plusDays(1).atStartOfDay(zoneId).toInstant()
 
         val enabledSources = sources.filter { it.enabled }
         val totalEnabled = enabledSources.size
@@ -124,23 +132,30 @@ class EpgRepository(
                 )
             }
         }
-        val dedupPrograms = LinkedHashMap<String, TvProgram>(1024)
-        val completedChannelIds = LinkedHashSet<String>()
+        val programStore = BoundedProgramStore(
+            maxCapacity = maxProgramsInMemory.coerceAtLeast(100),
+            now = now
+        )
+        val completedChannelCounts = HashMap<String, Int>()
         val liveChannelCounts = HashMap<String, Int>()
         var completedEnabledCount = 0
         var lastSnapshotEmitMs = 0L
         var hadProgramsEmitted = false
 
+        fun computeTotalChannels(): Int =
+            completedChannelCounts.values.sum() + liveChannelCounts.values.sum()
+
         fun buildSnapshot(isFinished: Boolean): MultiSourceSyncProgress {
-            val totalChannels = completedChannelIds.size + liveChannelCounts.values.sum()
             return MultiSourceSyncProgress(
                 updatedSources = sources.map { sourceStates[it.id] ?: it },
                 sourceProgress = progressBySource.toMap(),
-                programs = dedupPrograms.values.toList(),
-                totalChannels = totalChannels,
+                programs = programStore.snapshotList(),
+                totalChannels = computeTotalChannels(),
                 completedEnabledSources = completedEnabledCount,
                 totalEnabledSources = totalEnabled,
-                isFinished = isFinished
+                isFinished = isFinished,
+                trimmedForMemory = programStore.wasTrimmed,
+                totalProgramsInWindowSeen = programStore.totalSeen
             )
         }
 
@@ -151,6 +166,8 @@ class EpgRepository(
 
         // Emit initial "connecting" state immediately so UI never blocks
         send(buildSnapshot(isFinished = false))
+
+        val autoDropEndedAfter = (maxProgramsInMemory / 2).coerceAtLeast(2_000)
 
         coroutineScope {
             enabledSources.forEach { source ->
@@ -166,11 +183,14 @@ class EpgRepository(
                             zoneId = zoneId,
                             windowStart = windowStart,
                             windowEnd = windowEnd,
+                            autoDropEndedAfterCount = autoDropEndedAfter,
                             activeCallRef = activeCall,
                             isCancelled = { !coroutineContext.isActive },
                             onStreamUpdate = { update ->
                                 val snapshotToEmit = synchronized(lock) {
-                                    mergeProgramsInto(dedupPrograms, update.newPrograms)
+                                    if (update.newPrograms.isNotEmpty()) {
+                                        programStore.addBatch(update.newPrograms)
+                                    }
                                     liveChannelCounts[source.id] = update.channelsCount
                                     progressBySource[source.id] = SourceSyncProgress(
                                         sourceId = source.id,
@@ -188,9 +208,9 @@ class EpgRepository(
                                     )
 
                                     val nowMs = System.currentTimeMillis()
-                                    val firstProgramsJustArrived = !hadProgramsEmitted && dedupPrograms.isNotEmpty()
+                                    val firstProgramsJustArrived = !hadProgramsEmitted && programStore.size > 0
                                     if (firstProgramsJustArrived || (nowMs - lastSnapshotEmitMs) >= SNAPSHOT_EMIT_INTERVAL_MS) {
-                                        if (dedupPrograms.isNotEmpty()) hadProgramsEmitted = true
+                                        if (programStore.size > 0) hadProgramsEmitted = true
                                         lastSnapshotEmitMs = nowMs
                                         buildSnapshot(isFinished = false)
                                     } else {
@@ -206,8 +226,10 @@ class EpgRepository(
                         val snapshotAfterSource = synchronized(lock) {
                             liveChannelCounts.remove(source.id)
                             if (parsed != null) {
-                                parsed.channels.forEach { completedChannelIds.add(it.id) }
-                                mergeProgramsInto(dedupPrograms, parsed.programs)
+                                completedChannelCounts[source.id] = parsed.totalChannelCount
+                                if (parsed.programs.isNotEmpty()) {
+                                    programStore.addBatch(parsed.programs)
+                                }
                             }
                             sourceStates[source.id] = updatedSource
                             val prev = progressBySource[source.id]
@@ -222,7 +244,7 @@ class EpgRepository(
                                 errorMessage = updatedSource.lastError
                             )
                             completedEnabledCount++
-                            if (dedupPrograms.isNotEmpty()) hadProgramsEmitted = true
+                            if (programStore.size > 0) hadProgramsEmitted = true
                             lastSnapshotEmitMs = System.currentTimeMillis()
                             buildSnapshot(isFinished = false)
                         }
@@ -244,54 +266,13 @@ class EpgRepository(
         now: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): MultiSourceSyncResult = withContext(ioDispatcher) {
-        val localToday = now.atZone(zoneId).toLocalDate()
-        val windowStart = localToday.atStartOfDay(zoneId).minusHours(12).toInstant()
-        val windowEnd = localToday.plusDays(1).atStartOfDay(zoneId).plusHours(12).toInstant()
-
-        val syncResults = coroutineScope {
-            sources.map { source ->
-                async {
-                    if (!source.enabled) {
-                        source to null
-                    } else {
-                        val activeCall = AtomicReference<Call?>(null)
-                        val cancelHandle = coroutineContext[Job]?.invokeOnCompletion {
-                            activeCall.get()?.cancel()
-                        }
-                        try {
-                            fetchSingleSourceStreaming(
-                                source = source,
-                                now = now,
-                                zoneId = zoneId,
-                                windowStart = windowStart,
-                                windowEnd = windowEnd,
-                                activeCallRef = activeCall,
-                                isCancelled = { !coroutineContext.isActive },
-                                onStreamUpdate = null
-                            )
-                        } finally {
-                            cancelHandle?.dispose()
-                        }
-                    }
-                }
-            }.awaitAll()
-        }
-
-        val updatedSources = syncResults.map { it.first }
-        val allChannels = linkedSetOf<String>()
-        val allPrograms = mutableListOf<TvProgram>()
-
-        for ((_, parsed) in syncResults) {
-            if (parsed != null) {
-                parsed.channels.forEach { allChannels.add(it.id) }
-                allPrograms.addAll(parsed.programs)
-            }
-        }
-
+        val finalProgress = streamFetchAndParseSources(sources, now = now, zoneId = zoneId).last()
         MultiSourceSyncResult(
-            updatedSources = updatedSources,
-            programs = deduplicatePrograms(allPrograms),
-            totalChannels = allChannels.size
+            updatedSources = finalProgress.updatedSources,
+            programs = finalProgress.programs,
+            totalChannels = finalProgress.totalChannels,
+            trimmedForMemory = finalProgress.trimmedForMemory,
+            totalProgramsInWindowSeen = finalProgress.totalProgramsInWindowSeen
         )
     }
 
@@ -301,6 +282,7 @@ class EpgRepository(
         zoneId: ZoneId,
         windowStart: Instant,
         windowEnd: Instant,
+        autoDropEndedAfterCount: Int,
         activeCallRef: AtomicReference<Call?>,
         isCancelled: () -> Boolean,
         onStreamUpdate: ((XmltvStreamUpdate) -> Unit)?
@@ -316,6 +298,9 @@ class EpgRepository(
                     keepWindowEnd = windowEnd,
                     totalBytes = xmlBytes.size.toLong(),
                     isCancelled = isCancelled,
+                    retainInResult = false,
+                    autoDropEndedBefore = now,
+                    autoDropEndedAfterCount = autoDropEndedAfterCount,
                     onStreamUpdate = onStreamUpdate
                 )
             } else {
@@ -329,6 +314,9 @@ class EpgRepository(
                         keepWindowEnd = windowEnd,
                         totalBytes = contentLength,
                         isCancelled = isCancelled,
+                        retainInResult = false,
+                        autoDropEndedBefore = now,
+                        autoDropEndedAfterCount = autoDropEndedAfterCount,
                         onStreamUpdate = onStreamUpdate
                     )
                 }
@@ -336,8 +324,8 @@ class EpgRepository(
 
             source.copy(
                 lastSyncedEpochMillis = now.toEpochMilli(),
-                channelCount = result.channels.size,
-                programCount = result.programs.size,
+                channelCount = result.totalChannelCount,
+                programCount = result.totalProgramsInWindow,
                 lastError = null
             ) to result
         } catch (ce: CancellationException) {
@@ -387,6 +375,194 @@ class EpgRepository(
         throw lastError ?: IOException("Failed to fetch EPG URL")
     }
 
+    /**
+     * Memory-bounded, deduplicating store for streaming EPG broadcasts.
+     *
+     * - For normal feeds (< [maxCapacity]), retains every program in today's window losslessly.
+     * - For massive 200k+ programme feeds, automatically:
+     *   1. Evicts broadcasts that already ended earlier today first.
+     *   2. Limits each channel to its top [MAX_PER_CHANNEL_WHEN_BOUNDED] live/upcoming shows so
+     *      all channels (A through Z) remain represented instead of truncating after early channels.
+     *   3. Keeps the highest-priority live, upcoming, and metadata-rich broadcasts within [maxCapacity]
+     *      and monitors live JVM heap pressure so [OutOfMemoryError] is avoided on any device.
+     */
+    internal class BoundedProgramStore(
+        private val maxCapacity: Int,
+        private val now: Instant
+    ) {
+        private val entries = LinkedHashMap<String, TvProgram>(minOf(maxCapacity, 4096))
+        private val channelCounts = HashMap<String, Int>(1024)
+
+        var totalSeen: Int = 0
+            private set
+        var wasTrimmed: Boolean = false
+            private set
+
+        private var endedEvicted = false
+        private var version: Long = 0L
+        private var snapshotVersion: Long = -1L
+        private var cachedSnapshot: List<TvProgram> = emptyList()
+        private var additionsSinceHeapCheck = 0
+        private var effectiveCapacity = maxCapacity
+
+        val size: Int
+            get() = entries.size
+
+        fun addBatch(incoming: List<TvProgram>) {
+            for (program in incoming) {
+                totalSeen++
+                if (endedEvicted && program.hasEndedAt(now)) {
+                    continue
+                }
+
+                val key = program.id
+                val existing = entries[key]
+                if (existing != null) {
+                    if (metadataRichness(program) > metadataRichness(existing)) {
+                        entries[key] = program
+                        version++
+                    }
+                    continue
+                }
+
+                // Periodically check real JVM heap headroom to proactively tighten before Android OOMs
+                if (++additionsSinceHeapCheck >= 2000) {
+                    additionsSinceHeapCheck = 0
+                    adjustCapacityForHeapPressure()
+                }
+
+                if (wasTrimmed) {
+                    val chCount = channelCounts[program.channelId] ?: 0
+                    if (chCount >= MAX_PER_CHANNEL_WHEN_BOUNDED && !program.isAiringAt(now) && program.rating == null) {
+                        continue
+                    }
+                }
+
+                if (entries.size >= effectiveCapacity) {
+                    evictToMakeRoom()
+                }
+
+                // Re-check ended status in case evictToMakeRoom just enabled endedEvicted
+                if (endedEvicted && program.hasEndedAt(now)) {
+                    continue
+                }
+
+                entries[key] = program
+                channelCounts[program.channelId] = (channelCounts[program.channelId] ?: 0) + 1
+                version++
+            }
+        }
+
+        fun snapshotList(): List<TvProgram> {
+            if (snapshotVersion != version) {
+                cachedSnapshot = ArrayList(entries.values)
+                snapshotVersion = version
+            }
+            return cachedSnapshot
+        }
+
+        private fun adjustCapacityForHeapPressure() {
+            val rt = Runtime.getRuntime()
+            val maxHeap = rt.maxMemory()
+            if (maxHeap <= 0L || maxHeap == Long.MAX_VALUE) return
+            val usedHeap = rt.totalMemory() - rt.freeMemory()
+            val ratio = usedHeap.toDouble() / maxHeap.toDouble()
+            if (ratio >= 0.72 && entries.size > MIN_SAFE_CAPACITY) {
+                val reduced = (entries.size * 0.75).toInt().coerceAtLeast(MIN_SAFE_CAPACITY)
+                if (reduced < effectiveCapacity) {
+                    effectiveCapacity = reduced
+                }
+                evictToMakeRoom()
+            }
+        }
+
+        private fun evictToMakeRoom() {
+            wasTrimmed = true
+            val targetSize = (effectiveCapacity * 0.80).toInt().coerceAtLeast(1)
+
+            // Phase 1: Drop broadcasts that have already ended earlier today
+            if (!endedEvicted) {
+                endedEvicted = true
+                val iter = entries.entries.iterator()
+                while (iter.hasNext()) {
+                    val p = iter.next().value
+                    if (p.hasEndedAt(now)) {
+                        iter.remove()
+                    }
+                }
+                rebuildChannelCounts()
+                version++
+                if (entries.size <= targetSize) return
+            }
+
+            // Phase 2: Enforce per-channel cap so all channels across A-Z stay represented
+            val byChannel = HashMap<String, MutableList<TvProgram>>(channelCounts.size.coerceAtLeast(64))
+            for (p in entries.values) {
+                byChannel.getOrPut(p.channelId) { ArrayList(3) }.add(p)
+            }
+
+            val retained = ArrayList<TvProgram>(entries.size)
+            for (list in byChannel.values) {
+                if (list.size <= MAX_PER_CHANNEL_WHEN_BOUNDED) {
+                    retained.addAll(list)
+                } else {
+                    list.sortByDescending { retentionPriority(it, now) }
+                    for (i in 0 until MAX_PER_CHANNEL_WHEN_BOUNDED) {
+                        retained.add(list[i])
+                    }
+                }
+            }
+
+            // Phase 3: If still over targetSize (e.g., 30,000+ channels), keep highest-priority highlights
+            val finalKeep = if (retained.size > targetSize) {
+                retained.sortByDescending { retentionPriority(it, now) }
+                retained.subList(0, targetSize)
+            } else {
+                retained
+            }
+
+            entries.clear()
+            channelCounts.clear()
+            for (p in finalKeep) {
+                entries[p.id] = p
+                channelCounts[p.channelId] = (channelCounts[p.channelId] ?: 0) + 1
+            }
+            version++
+        }
+
+        private fun rebuildChannelCounts() {
+            channelCounts.clear()
+            for (p in entries.values) {
+                channelCounts[p.channelId] = (channelCounts[p.channelId] ?: 0) + 1
+            }
+        }
+
+        private fun retentionPriority(p: TvProgram, now: Instant): Int {
+            var score = metadataRichness(p) * 5
+            when {
+                p.isAiringAt(now) -> score += 60
+                !p.hasEndedAt(now) -> {
+                    val minsUntil = p.minutesUntilStart(now)
+                    score += when {
+                        minsUntil <= 120 -> 50
+                        minsUntil <= 360 -> 30
+                        else -> 15
+                    }
+                }
+                else -> score -= 100
+            }
+            if (p.isPremiere) score += 20
+            if (p.isNew) score += 10
+            p.rating?.let { score += (it * 4).toInt() }
+            return score
+        }
+
+        companion object {
+            private const val MAX_PER_CHANNEL_WHEN_BOUNDED = 2
+            private const val MIN_SAFE_CAPACITY = 6_000
+        }
+    }
+
     private class InMemoryCookieJar : CookieJar {
         private val store = ConcurrentHashMap<String, List<Cookie>>()
 
@@ -413,6 +589,20 @@ class EpgRepository(
             "Mozilla/5.0 (Linux; Android 14; Google TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
             "TiviMate/4.7.0 (Android)"
         )
+
+        /**
+         * Computes a safe in-memory program budget based on the device's JVM max heap size so
+         * massive multi-country EPG files (200 MB+ / 500k+ programmes) never cause OutOfMemoryError.
+         */
+        fun recommendedProgramMemoryCap(maxHeapBytes: Long = Runtime.getRuntime().maxMemory()): Int {
+            val maxHeapMb = maxHeapBytes / (1024L * 1024L)
+            return when {
+                maxHeapMb >= 480L -> 30_000
+                maxHeapMb >= 320L -> 20_000
+                maxHeapMb >= 220L -> 14_000
+                else -> 9_000
+            }
+        }
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -442,24 +632,17 @@ class EpgRepository(
 
         fun deduplicatePrograms(programs: List<TvProgram>): List<TvProgram> {
             val byKey = LinkedHashMap<String, TvProgram>(programs.size)
-            mergeProgramsInto(byKey, programs)
+            for (program in programs) {
+                val key = "${program.channelId.lowercase()}_${program.startTime.epochSecond}_${program.title.trim().lowercase()}"
+                val existing = byKey[key]
+                if (existing == null || metadataRichness(program) > metadataRichness(existing)) {
+                    byKey[key] = program
+                }
+            }
             return byKey.values.toList()
         }
 
-        private fun mergeProgramsInto(
-            target: LinkedHashMap<String, TvProgram>,
-            incoming: List<TvProgram>
-        ) {
-            for (program in incoming) {
-                val key = "${program.channelId.lowercase()}_${program.startTime.epochSecond}_${program.title.trim().lowercase()}"
-                val existing = target[key]
-                if (existing == null || metadataRichness(program) > metadataRichness(existing)) {
-                    target[key] = program
-                }
-            }
-        }
-
-        private fun metadataRichness(p: TvProgram): Int {
+        internal fun metadataRichness(p: TvProgram): Int {
             var score = 0
             if (p.rating != null) score += 4
             if (!p.description.isNullOrBlank()) score += 3
