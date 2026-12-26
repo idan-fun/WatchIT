@@ -47,6 +47,10 @@ data class TvProgram(
     val country: String = "International",
     val countryCode: String = "INT",
     val rating: Double? = null,
+    val imdbRating: Double? = null,
+    val rottenTomatoesScore: Int? = null,
+    val imdbId: String? = null,
+    val ratingSource: String? = null,
     val parentalRating: String? = null,
     val posterUrl: String? = null,
     val releaseYear: Int? = null,
@@ -58,6 +62,27 @@ data class TvProgram(
 ) {
     val durationMinutes: Long
         get() = Duration.between(startTime, endTime).toMinutes().coerceAtLeast(1)
+
+    companion object {
+        fun combineExternalRating(imdbRating: Double?, rottenTomatoesScore: Int?): Double? {
+            val validImdb = imdbRating?.takeIf { it in 0.1..10.0 }
+            val validRt = rottenTomatoesScore?.takeIf { it in 1..100 }?.let { it / 10.0 }
+            val raw = when {
+                validImdb != null && validRt != null -> (validImdb + validRt) / 2.0
+                validImdb != null -> validImdb
+                validRt != null -> validRt
+                else -> return null
+            }
+            return kotlin.math.round(raw * 10.0) / 10.0
+        }
+
+        fun formatRatingSource(imdbRating: Double?, rottenTomatoesScore: Int?): String? = when {
+            imdbRating != null && rottenTomatoesScore != null -> "IMDb + RT"
+            imdbRating != null -> "IMDb"
+            rottenTomatoesScore != null -> "RT"
+            else -> null
+        }
+    }
 
     fun localStart(zoneId: ZoneId): ZonedDateTime = startTime.atZone(zoneId)
 

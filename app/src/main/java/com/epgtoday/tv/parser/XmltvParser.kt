@@ -565,6 +565,22 @@ class XmltvParser {
             val averagedRating = raw.ratings.takeIf { it.isNotEmpty() }?.average()
                 ?.let { kotlin.math.round(it * 10.0) / 10.0 }
 
+            var inlineImdb: Double? = null
+            var inlineRt: Int? = null
+            if (averagedRating == null) {
+                val combinedText = raw.description ?: raw.subTitle
+                if (!combinedText.isNullOrBlank()) {
+                    inlineImdb = extractInlineImdbRating(combinedText)
+                    inlineRt = extractInlineRottenTomatoesScore(combinedText)
+                }
+            }
+
+            val finalRating = averagedRating ?: TvProgram.combineExternalRating(inlineImdb, inlineRt)
+            val finalSource = when {
+                averagedRating != null -> "EPG"
+                else -> TvProgram.formatRatingSource(inlineImdb, inlineRt)
+            }
+
             val title = raw.title.orEmpty()
             val titleHash = title.trim().lowercase().hashCode().toUInt().toString(16)
 
@@ -584,7 +600,10 @@ class XmltvParser {
                 languageCode = resolvedLanguage.code,
                 country = resolvedCountry.displayName,
                 countryCode = resolvedCountry.code,
-                rating = averagedRating,
+                rating = finalRating,
+                imdbRating = inlineImdb,
+                rottenTomatoesScore = inlineRt,
+                ratingSource = finalSource,
                 parentalRating = raw.parentalRating,
                 posterUrl = raw.posterUrl ?: channel?.iconUrl,
                 releaseYear = raw.releaseYear,
@@ -779,6 +798,23 @@ class XmltvParser {
                 acc = acc * 10 + d
             }
             return acc
+        }
+
+        private val REGEX_INLINE_IMDB = Regex("(?i)\\bIMDb\\s*[:\\-]?\\s*(\\d{1,2}(?:[.,]\\d)?)(?:\\s*/\\s*10)?")
+        private val REGEX_INLINE_RT = Regex("(?i)\\b(?:Rotten\\s*Tomatoes|Tomatometer|RT)\\s*[:\\-]?\\s*(\\d{1,3})\\s*%")
+
+        fun extractInlineImdbRating(text: String?): Double? {
+            if (text.isNullOrBlank() || !text.contains("imdb", ignoreCase = true)) return null
+            val match = REGEX_INLINE_IMDB.find(text) ?: return null
+            val value = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+            return value.takeIf { it in 0.5..10.0 }?.let { kotlin.math.round(it * 10.0) / 10.0 }
+        }
+
+        fun extractInlineRottenTomatoesScore(text: String?): Int? {
+            if (text.isNullOrBlank() || '%' !in text) return null
+            val match = REGEX_INLINE_RT.find(text) ?: return null
+            val value = match.groupValues[1].toIntOrNull() ?: return null
+            return value.takeIf { it in 1..100 }
         }
 
         fun parseStarRating(raw: String?): Double? {

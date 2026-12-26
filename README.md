@@ -7,7 +7,7 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.6`, SHA-256: `2972a43c50278f9e0cf6a2f09c8b9e4620c2370e29c3d6e29bcd9af14ee85d8e`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.1.0`, SHA-256: `4acd9f38c76d61b33bf00f9d42d00fc461db21ebb5937bc2580e677ede915823`)
 
 ## Key Features
 
@@ -19,8 +19,9 @@
   - Streams massive 250 MB+ / 500,000+ programme EPG feeds continuously with live download/channel/program progress, heap-aware memory-bounded retention (preserving A–Z channel diversity without `OutOfMemoryError`), instant Stop/cancellation, and non-blocking navigation.
   - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates overlapping broadcasts keeping the richest metadata.
   - Ships with a built-in today-anchored demo feed so you can explore right away.
-- **Today's Recommendations Engine**:
-  - Ranks today's programs by program rating, local-time relevance (On Now, Starting Soon, Prime Time), premieres/new episodes, and Watchlist genre affinity.
+- **Today's Recommendations Engine + Automatic IMDb & Rotten Tomatoes Scores**:
+  - When an EPG feed omits `<star-rating>` tags, WatchIT automatically extracts inline IMDb/RT ratings and enriches unrated shows with **IMDb** and **Rotten Tomatoes** scores (cached locally with zero API key required, plus optional OMDb API key support).
+  - Ranks today's programs by program/IMDb/RT rating, local-time relevance (On Now, Starting Soon, Prime Time), premieres/new episodes, and Watchlist genre affinity.
 - **Rich Filtering & Sorting**:
   - Filter by **Language**, **Country**, **Genre**, and **Local Time** (`All Today`, `On Now`, `Next 2 Hours`, `Morning`, `Afternoon`, `Prime Time`, `Late Night`, and adjustable `Custom Window` local hours), plus minimum rating and search.
   - Sort by **Recommended**, **Program Rating (High to Low / Low to High)**, or **Broadcast Time (Earliest / Latest)**.

@@ -99,7 +99,8 @@ fun SourcesScreen(
     onToggleSource: (String) -> Unit,
     onRemoveSource: (String) -> Unit,
     onRefreshAll: () -> Unit,
-    onCancelSync: () -> Unit
+    onCancelSync: () -> Unit,
+    onSaveOmdbApiKey: (String) -> Unit
 ) {
     val adaptive = LocalAdaptiveLayout.current
     val focusManager = LocalFocusManager.current
@@ -340,7 +341,103 @@ fun SourcesScreen(
             )
         }
 
+        item {
+            RatingsEnrichmentCard(
+                savedKey = state.omdbApiKey,
+                isEnriching = state.isEnrichingRatings,
+                compact = adaptive.isCompactPhone,
+                onSaveKey = onSaveOmdbApiKey
+            )
+        }
+
         item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RatingsEnrichmentCard(
+    savedKey: String,
+    isEnriching: Boolean,
+    compact: Boolean,
+    onSaveKey: (String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    var keyInput by remember(savedKey) { mutableStateOf(savedKey) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(TvPalette.Surface)
+            .padding(if (compact) 16.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "IMDb & Rotten Tomatoes Ratings",
+                style = MaterialTheme.typography.titleMedium
+            )
+            StatusPill(
+                text = if (isEnriching) "ENRICHING" else "AUTO-ENABLED",
+                color = if (isEnriching) TvPalette.Gold else TvPalette.LiveGreen
+            )
+        }
+
+        Text(
+            text = "When an EPG feed omits star ratings, WatchIT automatically looks up IMDb and Rotten Tomatoes scores in the background (and on demand when opening any show) with no API key required.",
+            color = TvPalette.TextMuted,
+            fontSize = 12.sp
+        )
+
+        OutlinedTextField(
+            value = keyInput,
+            onValueChange = { keyInput = it },
+            singleLine = true,
+            label = { Text("Optional OMDb API Key (for extra RT & IMDb coverage)", color = TvPalette.TextMuted) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                focusManager.clearFocus()
+                onSaveKey(keyInput)
+            }),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TvPalette.TextPrimary,
+                unfocusedTextColor = TvPalette.TextPrimary,
+                focusedBorderColor = TvPalette.Accent,
+                unfocusedBorderColor = TvPalette.BorderSubtle
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            UniversalOutlinedButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    onSaveKey(keyInput)
+                }
+            ) {
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Save Key")
+            }
+            if (savedKey.isNotBlank()) {
+                UniversalOutlinedButton(
+                    onClick = {
+                        keyInput = ""
+                        focusManager.clearFocus()
+                        onSaveKey("")
+                    }
+                ) {
+                    Text("Clear Key")
+                }
+            }
+        }
     }
 }
 

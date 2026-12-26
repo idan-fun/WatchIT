@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.epgtoday.tv.data.EpgRepository
 import com.epgtoday.tv.data.MultiSourceSyncProgress
 import com.epgtoday.tv.data.PreferencesStore
+import com.epgtoday.tv.data.RatingEnricher
 import com.epgtoday.tv.data.SourceSyncPhase
 import com.epgtoday.tv.data.SourceSyncProgress
 import com.epgtoday.tv.domain.AvailableFilterFacets
@@ -27,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -55,10 +57,12 @@ data class SyncProgressSummary(
 data class MainUiState(
     val isLoading: Boolean = true,
     val isSyncing: Boolean = false,
+    val isEnrichingRatings: Boolean = false,
     val syncProgress: SyncProgressSummary? = null,
     val sourceProgress: Map<String, SourceSyncProgress> = emptyMap(),
     val currentDestination: TvDestination = TvDestination.HOME,
     val sources: List<EpgSource> = emptyList(),
+    val omdbApiKey: String = "",
     val filterState: ProgramFilterState = ProgramFilterState(),
     val bundle: TodayRecommendationsBundle = TodayRecommendationsBundle(
         heroSpotlight = null,
@@ -82,6 +86,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val preferencesStore = PreferencesStore(application)
     private val repository = EpgRepository()
+    private val ratingEnricher = RatingEnricher(
+        cacheFile = File(application.cacheDir, "watchit_ratings_cache.json")
+    )
     private val engine = RecommendationEngine()
 
     private val _uiState = MutableStateFlow(MainUiState())
@@ -91,14 +98,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cachedRawPrograms: List<TvProgram> = emptyList()
     private var bookmarkedIds: Set<String> = emptySet()
     private var preferredGenres: Set<String> = emptySet()
+    @Volatile
+    private var omdbApiKey: String = ""
 
     private var syncJob: Job? = null
+    private var enrichJob: Job? = null
+    private var detailEnrichJob: Job? = null
     private var recomputeJob: Job? = null
     private var lastRecomputeEndMs: Long = 0L
 
     init {
         viewModelScope.launch {
-            // Observe bookmarks and preferred genres
+            // Observe bookmarks, preferred genres, and optional OMDb API key
             launch {
                 preferencesStore.bookmarksFlow.collect { ids ->
                     bookmarkedIds = ids
@@ -109,6 +120,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 preferencesStore.preferredGenresFlow.collect { genres ->
                     preferredGenres = genres
                     recomputeRecommendations(forceImmediate = true)
+                }
+            }
+            launch {
+                preferencesStore.omdbApiKeyFlow.collect { key ->
+                    omdbApiKey = key
+                    _uiState.update { it.copy(omdbApiKey = key) }
                 }
             }
             // Live local clock ticker every 30s so "On Now", progress bars, and local time stay accurate
@@ -135,9 +152,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openProgramDetails(recommended: RecommendedProgram) {
         _uiState.update { it.copy(selectedProgram = recommended) }
+        // If this broadcast has no rating from EPG yet, look up IMDb & Rotten Tomatoes on demand!
+        if (recommended.program.rating == null) {
+            detailEnrichJob?.cancel()
+            detailEnrichJob = viewModelScope.launch {
+                val enriched = ratingEnricher.enrichSingleProgram(recommended.program, omdbApiKey)
+                if (enriched.rating != null) {
+                    cachedRawPrograms = ratingEnricher.applyCachedRatings(cachedRawPrograms)
+                    recomputeRecommendations(forceImmediate = true)
+                }
+            }
+        }
     }
 
     fun closeProgramDetails() {
+        detailEnrichJob?.cancel()
         _uiState.update { it.copy(selectedProgram = null) }
     }
 
@@ -147,7 +176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (language in current) current - language else current + language
             state.copy(filterState = state.filterState.copy(selectedLanguages = next))
         }
-        recomputeRecommendations(forceImmediate = true)
+        recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
     fun toggleCountry(country: String) {
@@ -156,7 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (country in current) current - country else current + country
             state.copy(filterState = state.filterState.copy(selectedCountries = next))
         }
-        recomputeRecommendations(forceImmediate = true)
+        recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
     fun toggleGenre(genre: String) {
@@ -165,14 +194,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val next = if (genre in current) current - genre else current + genre
             state.copy(filterState = state.filterState.copy(selectedGenres = next))
         }
-        recomputeRecommendations(forceImmediate = true)
+        recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
     fun setTimeFilter(timeFilter: LocalTimeFilter) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(timeFilter = timeFilter))
         }
-        recomputeRecommendations(forceImmediate = true)
+        recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
     fun adjustCustomHours(startHour: Int, endHour: Int) {
@@ -210,7 +239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(filterState = state.filterState.copy(searchQuery = query))
         }
-        recomputeRecommendations(forceImmediate = true)
+        recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = query.trim().length >= 3)
     }
 
     fun setSortOption(sortOption: SortOption) {
@@ -232,6 +261,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleBookmark(programId: String) {
         viewModelScope.launch {
             preferencesStore.toggleBookmark(programId)
+        }
+    }
+
+    fun saveOmdbApiKey(apiKey: String) {
+        val clean = apiKey.trim()
+        viewModelScope.launch {
+            preferencesStore.saveOmdbApiKey(clean)
+            omdbApiKey = clean
+            _uiState.update {
+                it.copy(
+                    omdbApiKey = clean,
+                    statusBanner = if (clean.isNotEmpty()) {
+                        "Saved OMDb API key — enriching unrated shows with IMDb & Rotten Tomatoes scores."
+                    } else {
+                        "Cleared OMDb API key — using free built-in IMDb & Rotten Tomatoes lookup."
+                    },
+                    statusBannerIsSourceError = false
+                )
+            }
+            if (cachedRawPrograms.isNotEmpty() && !_uiState.value.isSyncing) {
+                launchRatingEnrichment(cachedRawPrograms)
+            }
         }
     }
 
@@ -316,6 +367,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         recomputeRecommendations(forceImmediate = true)
+        if (loadedCount > 0) {
+            launchRatingEnrichment(cachedRawPrograms)
+        }
     }
 
     fun dismissBanner() {
@@ -354,6 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun syncAllSources(sources: List<EpgSource>) {
         syncJob?.cancel()
+        enrichJob?.cancel()
         syncJob = viewModelScope.launch {
             val now = Instant.now()
             val zoneId = ZoneId.systemDefault()
@@ -363,6 +418,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     isLoading = false,
                     isSyncing = enabledCount > 0,
+                    isEnrichingRatings = false,
                     syncProgress = if (enabledCount > 0) {
                         SyncProgressSummary(
                             completedFeeds = 0,
@@ -380,11 +436,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             try {
+                var lastRawReference: List<TvProgram>? = null
                 repository.streamFetchAndParseSources(sources, now = now, zoneId = zoneId)
                     .collect { progress ->
-                        val previousPrograms = cachedRawPrograms
-                        val hadProgramsBefore = previousPrograms.isNotEmpty()
-                        cachedRawPrograms = progress.programs
+                        val hadProgramsBefore = cachedRawPrograms.isNotEmpty()
+                        val rawChanged = progress.programs !== lastRawReference
+                        if (rawChanged) {
+                            lastRawReference = progress.programs
+                            cachedRawPrograms = ratingEnricher.applyCachedRatings(progress.programs)
+                        }
 
                         val summary = if (progress.isFinished) null else buildSyncSummary(progress)
                         val failedCount = if (progress.isFinished) {
@@ -425,13 +485,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (progress.isFinished) {
                             preferencesStore.saveSources(progress.updatedSources)
                             recomputeRecommendations(forceImmediate = true)
-                        } else if (progress.programs !== previousPrograms) {
-                            val isFirstBatch = !hadProgramsBefore && progress.programs.isNotEmpty()
+                            if (cachedRawPrograms.any { it.rating == null }) {
+                                launchRatingEnrichment(cachedRawPrograms)
+                            }
+                        } else if (rawChanged) {
+                            val isFirstBatch = !hadProgramsBefore && cachedRawPrograms.isNotEmpty()
                             recomputeRecommendations(forceImmediate = isFirstBatch)
                         }
                     }
             } catch (ce: CancellationException) {
                 throw ce
+            }
+        }
+    }
+
+    private fun launchRatingEnrichment(
+        targetPrograms: List<TvProgram>,
+        maxTitles: Int = 40
+    ) {
+        if (targetPrograms.none { it.rating == null }) return
+        enrichJob?.cancel()
+        enrichJob = viewModelScope.launch {
+            _uiState.update { it.copy(isEnrichingRatings = true) }
+            try {
+                ratingEnricher.enrichUnratedPrograms(
+                    programs = targetPrograms,
+                    now = _uiState.value.now,
+                    maxTitles = maxTitles,
+                    omdbApiKey = omdbApiKey,
+                    onProgress = {
+                        val updated = ratingEnricher.applyCachedRatings(cachedRawPrograms)
+                        if (updated !== cachedRawPrograms) {
+                            cachedRawPrograms = updated
+                            recomputeRecommendations(forceImmediate = false)
+                        }
+                    }
+                )
+                val finalUpdated = ratingEnricher.applyCachedRatings(cachedRawPrograms)
+                if (finalUpdated !== cachedRawPrograms) {
+                    cachedRawPrograms = finalUpdated
+                    recomputeRecommendations(forceImmediate = true)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _uiState.update { it.copy(isEnrichingRatings = false) }
             }
         }
     }
@@ -464,7 +562,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    private fun recomputeRecommendations(forceImmediate: Boolean = false) {
+    private fun recomputeRecommendations(
+        forceImmediate: Boolean = false,
+        enrichFilteredAfter: Boolean = false
+    ) {
         if (!forceImmediate) {
             if (recomputeJob?.isActive == true) return
             if (System.currentTimeMillis() - lastRecomputeEndMs < LIVE_RECOMPUTE_MIN_INTERVAL_MS) return
@@ -500,6 +601,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updatedSelected = state.selectedProgram?.let { current ->
                 bundle.filteredAndSorted.firstOrNull { it.program.id == current.program.id }
                     ?: bookmarked.firstOrNull { it.program.id == current.program.id }
+                    ?: programsSnapshot.firstOrNull { it.id == current.program.id }?.let { fresh ->
+                        engine.scoreProgram(fresh, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot)
+                    }
                     ?: current.copy(isBookmarked = current.program.id in bookmarksSnapshot)
             }
 
@@ -510,6 +614,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     bookmarkedPrograms = bookmarked,
                     selectedProgram = updatedSelected
                 )
+            }
+
+            if (enrichFilteredAfter && !_uiState.value.isSyncing && enrichJob?.isActive != true) {
+                val unratedFiltered = bundle.filteredAndSorted
+                    .map { it.program }
+                    .filter { it.rating == null }
+                if (unratedFiltered.isNotEmpty()) {
+                    launchRatingEnrichment(unratedFiltered, maxTitles = 18)
+                }
             }
         }
     }

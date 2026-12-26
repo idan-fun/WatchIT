@@ -156,6 +156,27 @@ private fun MainContentArea(
                 summary = state.syncProgress,
                 onCancelSync = viewModel::cancelSync
             )
+        } else if (state.isEnrichingRatings) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(TvPalette.SurfaceElevated)
+            ) {
+                Text(
+                    text = "Fetching IMDb & Rotten Tomatoes scores for unrated shows...",
+                    color = TvPalette.Gold,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = TvPalette.Gold,
+                    trackColor = TvPalette.SurfaceHighlight
+                )
+            }
         }
 
         val showBanner = state.statusBanner != null &&
@@ -241,7 +262,8 @@ private fun MainContentArea(
                         onToggleSource = viewModel::toggleSourceEnabled,
                         onRemoveSource = viewModel::removeEpgSource,
                         onRefreshAll = viewModel::refreshAllSources,
-                        onCancelSync = viewModel::cancelSync
+                        onCancelSync = viewModel::cancelSync,
+                        onSaveOmdbApiKey = viewModel::saveOmdbApiKey
                     )
 
                     TvDestination.WATCHLIST -> WatchlistScreen(

@@ -325,7 +325,15 @@ class RecommendationEngine {
         val rating = program.rating
         if (rating != null) {
             score += (rating / 10.0) * 48.0
+            val imdb = program.imdbRating
+            val rt = program.rottenTomatoesScore
             when {
+                imdb != null && rt != null && rating >= 7.0 ->
+                    reasons.add("IMDb ${formatOneDecimal(imdb)} • RT $rt%")
+                imdb != null && imdb >= 7.5 ->
+                    reasons.add("IMDb ${formatOneDecimal(imdb)}★")
+                rt != null && rt >= 75 ->
+                    reasons.add("RT $rt%")
                 rating >= 8.8 -> reasons.add("Top Rated ${formatOneDecimal(rating)}★")
                 rating >= 8.0 -> reasons.add("Highly Rated ${formatOneDecimal(rating)}★")
             }

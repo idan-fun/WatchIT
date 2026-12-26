@@ -338,4 +338,25 @@ class XmltvParserTest {
             XmltvParser.parseXmltvTimestamp("20261226183000 UTC")
         )
     }
+
+    @Test
+    fun `extracts inline IMDb and Rotten Tomatoes scores from EPG descriptions when star-rating is missing`() {
+        val xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="Movie.us"><display-name>Cinema HD</display-name></channel>
+              <programme start="20261226200000 +0000" stop="20261226220000 +0000" channel="Movie.us">
+                <title lang="en">Interstellar</title>
+                <desc lang="en">Sci-fi epic. IMDb: 8.7/10 | Rotten Tomatoes: 73%.</desc>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val result = parser.parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), "inline")
+        val prog = result.programs.single()
+        assertEquals(8.7, prog.imdbRating!!, 0.01)
+        assertEquals(73, prog.rottenTomatoesScore)
+        assertEquals(8.0, prog.rating!!, 0.01) // avg(8.7, 7.3) = 8.0
+        assertEquals("IMDb + RT", prog.ratingSource)
+    }
 }

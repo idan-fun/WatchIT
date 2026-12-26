@@ -213,30 +213,51 @@ fun ProgramCard(
                     )
                 }
 
-                // Star rating pill (top-right)
-                program.rating?.let { rating ->
+                // Rating pill (top-right): shows IMDb & Rotten Tomatoes when enriched, or EPG star rating
+                if (program.imdbRating != null || program.rottenTomatoesScore != null || program.rating != null) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
+                            .background(Color.Black.copy(alpha = 0.72f))
                             .padding(horizontal = 7.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Star,
-                            contentDescription = null,
-                            tint = TvPalette.Gold,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = String.format("%.1f", rating),
-                            color = TvPalette.Gold,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        if (program.imdbRating != null || program.rottenTomatoesScore != null) {
+                            program.imdbRating?.let { imdb ->
+                                Text(
+                                    text = "IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)}",
+                                    color = TvPalette.Gold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            program.rottenTomatoesScore?.let { rt ->
+                                Text(
+                                    text = "\uD83C\uDF45 $rt%",
+                                    color = if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            program.rating?.let { rating ->
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = TvPalette.Gold,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = String.format(java.util.Locale.US, "%.1f", rating),
+                                    color = TvPalette.Gold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -411,8 +432,17 @@ fun HeroSpotlightBanner(
                 if (program.isAiringAt(now)) {
                     StatusPill("LIVE NOW", TvPalette.LiveGreen)
                 }
-                program.rating?.let { rating ->
-                    StatusPill("★ ${String.format("%.1f", rating)} / 10", TvPalette.Gold)
+                if (program.imdbRating != null || program.rottenTomatoesScore != null) {
+                    program.imdbRating?.let { imdb ->
+                        StatusPill("IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)} / 10", TvPalette.Gold)
+                    }
+                    program.rottenTomatoesScore?.let { rt ->
+                        StatusPill("\uD83C\uDF45 $rt% RT", if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed)
+                    }
+                } else {
+                    program.rating?.let { rating ->
+                        StatusPill("★ ${String.format(java.util.Locale.US, "%.1f", rating)} / 10", TvPalette.Gold)
+                    }
                 }
             }
 
@@ -521,8 +551,17 @@ fun ProgramDetailOverlay(
                     } else {
                         StatusPill("STARTS ${TIME_FMT.format(program.localStart(zoneId))}", TvPalette.AccentDark)
                     }
-                    program.rating?.let {
-                        StatusPill("★ ${String.format("%.1f", it)} / 10", TvPalette.Gold)
+                    if (program.imdbRating != null || program.rottenTomatoesScore != null) {
+                        program.imdbRating?.let { imdb ->
+                            StatusPill("IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)} / 10", TvPalette.Gold)
+                        }
+                        program.rottenTomatoesScore?.let { rt ->
+                            StatusPill("\uD83C\uDF45 $rt% Rotten Tomatoes", if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed)
+                        }
+                    } else {
+                        program.rating?.let {
+                            StatusPill("★ ${String.format(java.util.Locale.US, "%.1f", it)} / 10", TvPalette.Gold)
+                        }
                     }
                     program.parentalRating?.let {
                         StatusPill(it, TvPalette.TextMuted)
