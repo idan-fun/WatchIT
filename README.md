@@ -7,7 +7,7 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.1.3`, SHA-256: `19fa2c487dee9f17dd521284534169bc5527aa8f7593e7b1426ffec107f63639`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.1.4`, SHA-256: `6edff17a1b309213d01b6f7d8ae4297673e9346da19f9af55548d13f8405872a`)
 
 ## Key Features
 

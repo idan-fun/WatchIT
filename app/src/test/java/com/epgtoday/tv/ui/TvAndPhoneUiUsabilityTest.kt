@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.width
 import com.epgtoday.tv.data.RatingEnricher
 import com.epgtoday.tv.domain.RecommendationEngine
 import com.epgtoday.tv.model.EpgSource
+import com.epgtoday.tv.model.ProgramAiring
 import com.epgtoday.tv.model.ProgramFilterState
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.SortOption
@@ -169,6 +170,7 @@ class TvAndPhoneUiUsabilityTest {
         onSelectDestination: (TvDestination) -> Unit = {},
         onSelectProgram: (RecommendedProgram) -> Unit = {},
         onCloseProgramDetails: () -> Unit = {},
+        onToggleBookmark: (String) -> Unit = {},
         onSelectSort: (SortOption) -> Unit = {},
         onClearFilters: () -> Unit = {},
         onToggleChannel: (String) -> Unit = {},
@@ -187,7 +189,7 @@ class TvAndPhoneUiUsabilityTest {
                     onSelectDestination = onSelectDestination,
                     onSelectProgram = onSelectProgram,
                     onCloseProgramDetails = onCloseProgramDetails,
-                    onToggleBookmark = {},
+                    onToggleBookmark = onToggleBookmark,
                     onToggleLanguage = {},
                     onClearLanguages = {},
                     onToggleCountry = {},
@@ -541,5 +543,135 @@ class TvAndPhoneUiUsabilityTest {
         composeRule.onNodeWithText("HBO (3)").performClick()
         composeRule.onAllNodesWithText("SELECT CHANNELS", substring = true).assertCountEquals(0)
         composeRule.onNodeWithText("Next Shows Timeline (1 channel)").assertIsDisplayed()
+    }
+
+    @Test
+    fun tvSeriesDetailDialog_allButtonsStayVisibleCompactNonOverlappingAndInteractiveOn1080pTv() {
+        // Build a rich TV series airing 8 times across 4 channels with episode subtitle, long synopsis, and full cast
+        val seriesAirings = listOf(
+            ProgramAiring("ep1", "hbo.1", "HBO", null, now.minusSeconds(900), now.plusSeconds(2700)),
+            ProgramAiring("ep2", "sky.1", "Sky Atlantic", null, now.plusSeconds(3600), now.plusSeconds(7200)),
+            ProgramAiring("ep3", "hbo.2", "HBO 2", null, now.plusSeconds(7200), now.plusSeconds(10800)),
+            ProgramAiring("ep4", "fox.1", "FX Series", null, now.plusSeconds(10800), now.plusSeconds(14400)),
+            ProgramAiring("ep5", "hbo.1", "HBO", null, now.plusSeconds(14400), now.plusSeconds(18000)),
+            ProgramAiring("ep6", "sky.1", "Sky Atlantic", null, now.plusSeconds(18000), now.plusSeconds(21600)),
+            ProgramAiring("ep7", "hbo.2", "HBO 2", null, now.plusSeconds(21600), now.plusSeconds(25200)),
+            ProgramAiring("ep8", "fox.1", "FX Series", null, now.plusSeconds(25200), now.plusSeconds(28800))
+        )
+        val tvSeries = TvProgram(
+            id = "ep1",
+            sourceId = "src1",
+            channelId = "hbo.1",
+            channelName = "HBO",
+            title = "Chronicles of the Outer Rim",
+            subTitle = "S04E08 — Echoes of Tomorrow",
+            description = "In the gripping season finale, Captain Elena Vance and her fractured crew race across three star systems to prevent an orbital collapse while uncovering a decade-old conspiracy buried deep inside the Coalition archives. Every alliance is tested as secrets from the first colony resurface.",
+            startTime = seriesAirings.first().startTime,
+            endTime = seriesAirings.first().endTime,
+            genres = listOf("Sci-Fi", "Drama", "Thriller"),
+            language = "English",
+            languageCode = "en",
+            country = "United States",
+            countryCode = "US",
+            rating = 9.1,
+            imdbRating = 9.1,
+            rottenTomatoesScore = 95,
+            ratingSource = "IMDb + RT",
+            parentalRating = "TV-MA",
+            releaseYear = 2026,
+            episodeNum = "S04E08",
+            directors = listOf("Alex Garland", "Denis Villeneuve"),
+            actors = listOf("Rebecca Ferguson", "Oscar Isaac", "Pedro Pascal", "Zendaya", "Idris Elba"),
+            isPremiere = true,
+            airings = seriesAirings
+        )
+        val recommendedSeries = RecommendedProgram(
+            program = tvSeries,
+            score = 96.0,
+            reasons = listOf("IMDb 9.1 • RT 95%", "Airing Now", "Premiere"),
+            isBookmarked = false
+        )
+
+        var bookmarkToggleCount = 0
+        var tiviMateChannel: String? = null
+        var closeCount = 0
+        var state by mutableStateOf(
+            buildUiState(destination = TvDestination.HOME).copy(
+                selectedProgram = recommendedSeries
+            )
+        )
+
+        renderApp(
+            stateProvider = { state },
+            adaptive = tvLayout,
+            onToggleBookmark = {
+                bookmarkToggleCount++
+                val current = state.selectedProgram ?: return@renderApp
+                state = state.copy(selectedProgram = current.copy(isBookmarked = !current.isBookmarked))
+            },
+            onCloseProgramDetails = {
+                closeCount++
+                state = state.copy(selectedProgram = null)
+            },
+            onOpenInTiviMate = { ch -> tiviMateChannel = ch }
+        )
+
+        // All 4 buttons MUST be simultaneously displayed inside the 540dp 1080p TV viewport without scrolling!
+        val closeBtn = composeRule.onNodeWithText("Close")
+        val watchlistBtn = composeRule.onNodeWithText("Add to Watchlist")
+        val tiviMateBtn = composeRule.onNodeWithText("Open TiviMate")
+        val backBtn = composeRule.onNodeWithText("Back to Guide")
+
+        listOf(
+            "Close" to closeBtn,
+            "Add to Watchlist" to watchlistBtn,
+            "Open TiviMate" to tiviMateBtn,
+            "Back to Guide" to backBtn
+        ).forEach { (label, node) ->
+            node.assertIsDisplayed()
+            assertCompactHorizontalButton(node, "TV Series Dialog $label")
+            val bounds = node.getUnclippedBoundsInRoot()
+            assertTrue("$label top (${bounds.top}) must be >= 0dp", bounds.top >= 0.dp)
+            assertTrue("$label bottom (${bounds.bottom}) must stay inside 540dp 1080p TV viewport", bounds.bottom <= 540.dp)
+        }
+
+        // Bottom action buttons must not overlap each other horizontally
+        val watchlistBounds = watchlistBtn.getUnclippedBoundsInRoot()
+        val tiviMateBounds = tiviMateBtn.getUnclippedBoundsInRoot()
+        val backBounds = backBtn.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Add to Watchlist (${watchlistBounds.right}) must not overlap Open TiviMate (${tiviMateBounds.left})",
+            watchlistBounds.right <= tiviMateBounds.left
+        )
+        assertTrue(
+            "Open TiviMate (${tiviMateBounds.right}) must not overlap Back to Guide (${backBounds.left})",
+            tiviMateBounds.right <= backBounds.left
+        )
+
+        // 1. Clicking Add to Watchlist toggles to Remove from Watchlist and back
+        watchlistBtn.performClick()
+        assertEquals(1, bookmarkToggleCount)
+        val removeBtn = composeRule.onNodeWithText("Remove from Watchlist")
+        removeBtn.assertIsDisplayed()
+        assertCompactHorizontalButton(removeBtn, "Remove from Watchlist")
+        removeBtn.performClick()
+        assertEquals(2, bookmarkToggleCount)
+        composeRule.onNodeWithText("Add to Watchlist").assertIsDisplayed()
+
+        // 2. Clicking Open TiviMate invokes TiviMate helper with the TV series' channel name
+        tiviMateBtn.performClick()
+        assertEquals("HBO", tiviMateChannel)
+
+        // 3. Clicking Back to Guide closes the TV series dialog
+        backBtn.performClick()
+        assertEquals(1, closeCount)
+        assertEquals(null, state.selectedProgram)
+
+        // 4. Re-open TV series dialog and verify top-right Close button also dismisses it cleanly
+        state = state.copy(selectedProgram = recommendedSeries)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Close").assertIsDisplayed().performClick()
+        assertEquals(2, closeCount)
+        assertEquals(null, state.selectedProgram)
     }
 }

@@ -622,249 +622,272 @@ fun ProgramDetailOverlay(
             dismissOnClickOutside = true
         )
     ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.82f))
-            .padding(if (adaptive.isCompactPhone) 14.dp else 36.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth(if (adaptive.isCompactPhone) 0.98f else 0.84f)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Brush.verticalGradient(listOf(gradient.first(), TvPalette.Surface)))
-                .padding(if (adaptive.isCompactPhone) 18.dp else 28.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.82f))
+                .padding(if (adaptive.isCompactPhone) 14.dp else 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                FlowRow(
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StatusPill("${recommended.score.toInt()}% MATCH", TvPalette.Accent)
-                    if (program.isAiringAt(now)) {
-                        StatusPill("ON NOW • ${program.minutesRemaining(now)}m left", TvPalette.LiveGreen)
-                    } else if (program.hasEndedAt(now)) {
-                        StatusPill("ENDED TODAY", TvPalette.TextMuted)
-                    } else {
-                        StatusPill("STARTS ${TIME_FMT.format(program.localStart(zoneId))}", TvPalette.AccentDark)
-                    }
-                    if (program.imdbRating != null || program.rottenTomatoesScore != null) {
-                        program.imdbRating?.let { imdb ->
-                            StatusPill("IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)} / 10", TvPalette.Gold)
-                        }
-                        program.rottenTomatoesScore?.let { rt ->
-                            StatusPill("\uD83C\uDF45 $rt% Rotten Tomatoes", if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed)
-                        }
-                    } else {
-                        program.rating?.let {
-                            StatusPill("★ ${String.format(java.util.Locale.US, "%.1f", it)} / 10", TvPalette.Gold)
-                        }
-                    }
-                    program.parentalRating?.let {
-                        StatusPill(it, TvPalette.TextMuted)
-                    }
-                }
-
-                UniversalOutlinedButton(onClick = onClose) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
-                    if (!adaptive.isCompactPhone) {
-                        Spacer(Modifier.width(6.dp))
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-
-            Text(
-                text = program.title,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontSize = if (adaptive.isCompactPhone) 24.sp else 32.sp,
-                    lineHeight = if (adaptive.isCompactPhone) 30.sp else 38.sp
-                )
-            )
-
-            if (!program.subTitle.isNullOrBlank()) {
-                Text(
-                    text = program.subTitle,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = if (adaptive.isCompactPhone) 16.sp else 20.sp
-                    ),
-                    color = TvPalette.TextSecondary
-                )
-            }
-
-            FlowRow(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(TvPalette.Canvas.copy(alpha = 0.65f))
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    .fillMaxWidth(if (adaptive.isCompactPhone) 0.98f else 0.86f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Brush.verticalGradient(listOf(gradient.first(), TvPalette.Surface)))
+                    .padding(if (adaptive.isCompactPhone) 16.dp else 22.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DetailMetaColumn(
-                    label = if (distinctChannels.size > 1) "Channels (${distinctChannels.size})" else "Channel",
-                    value = distinctChannels.joinToString(", ")
-                )
-                DetailMetaColumn(
-                    label = if (airings.size > 1) "Next / Primary Time" else "Local Time",
-                    value = "${formatTimeRange(program, zoneId)} (${program.durationMinutes}m)"
-                )
-                DetailMetaColumn("Language", program.language)
-                DetailMetaColumn("Country", program.country)
-                DetailMetaColumn("Genres", program.genres.joinToString(", "))
-            }
+                // 1. Pinned Top Header (always visible on TV regardless of description or airing list length)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    FlowRow(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusPill("${recommended.score.toInt()}% MATCH", TvPalette.Accent)
+                        if (program.isAiringAt(now)) {
+                            StatusPill("ON NOW • ${program.minutesRemaining(now)}m left", TvPalette.LiveGreen)
+                        } else if (program.hasEndedAt(now)) {
+                            StatusPill("ENDED TODAY", TvPalette.TextMuted)
+                        } else {
+                            StatusPill("STARTS ${TIME_FMT.format(program.localStart(zoneId))}", TvPalette.AccentDark)
+                        }
+                        if (program.imdbRating != null || program.rottenTomatoesScore != null) {
+                            program.imdbRating?.let { imdb ->
+                                StatusPill("IMDb ${String.format(java.util.Locale.US, "%.1f", imdb)} / 10", TvPalette.Gold)
+                            }
+                            program.rottenTomatoesScore?.let { rt ->
+                                StatusPill("\uD83C\uDF45 $rt% Rotten Tomatoes", if (rt >= 60) TvPalette.LiveGreen else TvPalette.DangerRed)
+                            }
+                        } else {
+                            program.rating?.let {
+                                StatusPill("★ ${String.format(java.util.Locale.US, "%.1f", it)} / 10", TvPalette.Gold)
+                            }
+                        }
+                        program.parentalRating?.let {
+                            StatusPill(it, TvPalette.TextMuted)
+                        }
+                    }
 
-            // Full list of broadcast times & channels when airing multiple times or on multiple channels
-            if (airings.size > 1) {
+                    UniversalOutlinedButton(onClick = onClose) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
+                        if (!adaptive.isCompactPhone) {
+                            Spacer(Modifier.width(6.dp))
+                            Text("Close", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = program.title,
+                        style = MaterialTheme.typography.displaySmall.copy(
+                            fontSize = if (adaptive.isCompactPhone) 22.sp else 28.sp,
+                            lineHeight = if (adaptive.isCompactPhone) 28.sp else 34.sp
+                        ),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (!program.subTitle.isNullOrBlank()) {
+                        Text(
+                            text = program.subTitle,
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = if (adaptive.isCompactPhone) 15.sp else 18.sp
+                            ),
+                            color = TvPalette.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // 2. Scrollable Middle Details Body
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(TvPalette.Canvas.copy(alpha = 0.65f))
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "ALL BROADCAST TIMES & CHANNELS TODAY (${airings.size})",
-                        color = TvPalette.Accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(TvPalette.Canvas.copy(alpha = 0.65f))
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        airings.forEach { airing ->
-                            val airingLive = airing.isAiringAt(now)
-                            val airingEnded = airing.hasEndedAt(now)
-                            val dotColor = when {
-                                airingLive -> TvPalette.LiveGreen
-                                airingEnded -> TvPalette.TextMuted
-                                else -> TvPalette.Accent
-                            }
-                            val statusSuffix = when {
-                                airingLive -> " • LIVE (${airing.minutesRemaining(now)}m left)"
-                                airingEnded -> " • Ended"
-                                else -> ""
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(TvPalette.SurfaceElevated)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        DetailMetaColumn(
+                            label = if (distinctChannels.size > 1) "Channels (${distinctChannels.size})" else "Channel",
+                            value = distinctChannels.joinToString(", ")
+                        )
+                        DetailMetaColumn(
+                            label = if (airings.size > 1) "Next / Primary Time" else "Local Time",
+                            value = "${formatTimeRange(program, zoneId)} (${program.durationMinutes}m)"
+                        )
+                        DetailMetaColumn("Language", program.language)
+                        DetailMetaColumn("Country", program.country)
+                        DetailMetaColumn("Genres", program.genres.joinToString(", "))
+                    }
+
+                    // Full list of broadcast times & channels when airing multiple times or on multiple channels
+                    if (airings.size > 1) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(TvPalette.Canvas.copy(alpha = 0.65f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "ALL BROADCAST TIMES & CHANNELS TODAY (${airings.size})",
+                                color = TvPalette.Accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor)
-                                )
-                                Text(
-                                    text = "${airing.channelName}  •  ${formatAiringTimeRange(airing, zoneId)}$statusSuffix",
-                                    color = if (airingEnded) TvPalette.TextMuted else TvPalette.TextPrimary,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (airingLive) FontWeight.Bold else FontWeight.Medium
-                                )
+                                airings.forEach { airing ->
+                                    val airingLive = airing.isAiringAt(now)
+                                    val airingEnded = airing.hasEndedAt(now)
+                                    val dotColor = when {
+                                        airingLive -> TvPalette.LiveGreen
+                                        airingEnded -> TvPalette.TextMuted
+                                        else -> TvPalette.Accent
+                                    }
+                                    val statusSuffix = when {
+                                        airingLive -> " • LIVE (${airing.minutesRemaining(now)}m left)"
+                                        airingEnded -> " • Ended"
+                                        else -> ""
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(TvPalette.SurfaceElevated)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(dotColor)
+                                        )
+                                        Text(
+                                            text = "${airing.channelName}  •  ${formatAiringTimeRange(airing, zoneId)}$statusSuffix",
+                                            color = if (airingEnded) TvPalette.TextMuted else TvPalette.TextPrimary,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (airingLive) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (recommended.reasons.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Why Recommended:",
+                                color = TvPalette.TextMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                            recommended.reasons.forEach { reason ->
+                                StatusPill(reason, TvPalette.AccentDark)
+                            }
+                        }
+                    }
+
+                    if (!program.description.isNullOrBlank()) {
+                        Text(
+                            text = program.description,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            color = TvPalette.TextPrimary
+                        )
+                    }
+
+                    if (program.directors.isNotEmpty() || program.actors.isNotEmpty() || program.releaseYear != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            program.releaseYear?.let {
+                                Text("Release Year: $it", color = TvPalette.TextMuted, fontSize = 13.sp)
+                            }
+                            if (program.directors.isNotEmpty()) {
+                                Text("Director: ${program.directors.joinToString(", ")}", color = TvPalette.TextMuted, fontSize = 13.sp)
+                            }
+                            if (program.actors.isNotEmpty()) {
+                                Text("Cast: ${program.actors.joinToString(", ")}", color = TvPalette.TextMuted, fontSize = 13.sp)
                             }
                         }
                     }
                 }
-            }
 
-            if (recommended.reasons.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Why Recommended:",
-                        color = TvPalette.TextMuted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                    recommended.reasons.forEach { reason ->
-                        StatusPill(reason, TvPalette.AccentDark)
-                    }
-                }
-            }
-
-            if (!program.description.isNullOrBlank()) {
-                Text(
-                    text = program.description,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                    color = TvPalette.TextPrimary
+                // 3. Pinned Bottom Action Bar (always visible & reachable on 1080p TV without scrolling)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(TvPalette.BorderSubtle.copy(alpha = 0.7f))
                 )
-            }
 
-            if (program.directors.isNotEmpty() || program.actors.isNotEmpty() || program.releaseYear != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    program.releaseYear?.let {
-                        Text("Release Year: $it", color = TvPalette.TextMuted, fontSize = 13.sp)
-                    }
-                    if (program.directors.isNotEmpty()) {
-                        Text("Director: ${program.directors.joinToString(", ")}", color = TvPalette.TextMuted, fontSize = 13.sp)
-                    }
-                    if (program.actors.isNotEmpty()) {
-                        Text("Cast: ${program.actors.joinToString(", ")}", color = TvPalette.TextMuted, fontSize = 13.sp)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(4.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                UniversalPrimaryButton(
-                    onClick = onToggleBookmark,
-                    modifier = Modifier.focusRequester(primaryActionFocusRequester),
-                    containerColor = if (recommended.isBookmarked) TvPalette.Gold else TvPalette.Accent,
-                    contentColor = Color(0xFF041421)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = if (recommended.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (recommended.isBookmarked) "Remove from Watchlist" else "Add to Watchlist",
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                if (showTiviMateAction && onOpenInTiviMate != null) {
-                    UniversalOutlinedButton(onClick = { onOpenInTiviMate(program.channelName) }) {
+                    UniversalPrimaryButton(
+                        onClick = onToggleBookmark,
+                        modifier = Modifier.focusRequester(primaryActionFocusRequester),
+                        containerColor = if (recommended.isBookmarked) TvPalette.Gold else TvPalette.Accent,
+                        contentColor = Color(0xFF041421)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
+                            imageVector = if (recommended.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Open TiviMate", maxLines = 1, softWrap = false)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (recommended.isBookmarked) "Remove from Watchlist" else "Add to Watchlist",
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                }
 
-                UniversalOutlinedButton(onClick = onClose) {
-                    Text("Back to Guide", maxLines = 1, softWrap = false)
+                    if (showTiviMateAction && onOpenInTiviMate != null) {
+                        UniversalOutlinedButton(onClick = { onOpenInTiviMate(program.channelName) }) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open TiviMate", maxLines = 1, softWrap = false)
+                        }
+                    }
+
+                    UniversalOutlinedButton(onClick = onClose) {
+                        Text("Back to Guide", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
-    }
     }
 }
 
@@ -872,6 +895,13 @@ fun ProgramDetailOverlay(
 private fun DetailMetaColumn(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(text = label.uppercase(), color = TvPalette.TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        Text(text = value, color = TvPalette.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = value,
+            color = TvPalette.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
