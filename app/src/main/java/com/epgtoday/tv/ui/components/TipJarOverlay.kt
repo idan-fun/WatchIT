@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +25,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EmojiFoodBeverage
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,16 +39,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
 import com.epgtoday.tv.billing.TipCatalog
 import com.epgtoday.tv.billing.TipOption
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
@@ -57,7 +49,6 @@ import com.epgtoday.tv.ui.theme.TvPalette
  * 100% voluntary, zero locked features, opens PayPal.Me externally with clipboard fallback on TVs
  * without a browser installed.
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TipJarOverlay(
     onClose: () -> Unit
@@ -85,7 +76,6 @@ fun TipJarOverlay(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -109,7 +99,7 @@ fun TipJarOverlay(
                     )
                 }
 
-                OutlinedButton(onClick = onClose) {
+                UniversalOutlinedButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
                     if (!adaptive.isCompactPhone) {
                         Spacer(Modifier.width(6.dp))
@@ -124,7 +114,6 @@ fun TipJarOverlay(
                 color = TvPalette.TextSecondary
             )
 
-            // PayPal.Me Handle Banner
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -142,7 +131,6 @@ fun TipJarOverlay(
                 )
             }
 
-            // Tip Option Cards
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TipCatalog.options.forEach { option ->
                     TipOptionCard(
@@ -165,19 +153,15 @@ fun TipJarOverlay(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = { copyTipLink(context, TipCatalog.PAYPAL_BASE_URL) },
-                    colors = ButtonDefaults.colors(
-                        containerColor = TvPalette.Accent,
-                        contentColor = Color(0xFF041421)
-                    )
+                UniversalPrimaryButton(
+                    onClick = { copyTipLink(context, TipCatalog.PAYPAL_BASE_URL) }
                 ) {
                     Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Copy Link", fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(onClick = onClose) {
+                UniversalOutlinedButton(onClick = onClose) {
                     Text("Close")
                 }
             }
@@ -185,33 +169,24 @@ fun TipJarOverlay(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TipOptionCard(
     option: TipOption,
     onClick: () -> Unit
 ) {
-    Surface(
+    UniversalClickableSurface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = TvPalette.SurfaceElevated,
-            focusedContainerColor = TvPalette.SurfaceHighlight,
-            contentColor = TvPalette.TextPrimary,
-            focusedContentColor = TvPalette.TextPrimary
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, TvPalette.BorderSubtle),
-                shape = RoundedCornerShape(12.dp)
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, TvPalette.Gold),
-                shape = RoundedCornerShape(12.dp)
-            )
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f)
+        shape = RoundedCornerShape(12.dp),
+        containerColor = TvPalette.SurfaceElevated,
+        focusedContainerColor = TvPalette.SurfaceHighlight,
+        contentColor = TvPalette.TextPrimary,
+        focusedContentColor = TvPalette.TextPrimary,
+        borderColor = TvPalette.BorderSubtle,
+        focusedBorderColor = TvPalette.Gold,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.02f
     ) {
         Row(
             modifier = Modifier

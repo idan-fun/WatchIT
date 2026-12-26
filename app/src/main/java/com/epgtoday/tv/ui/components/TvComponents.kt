@@ -1,6 +1,5 @@
 package com.epgtoday.tv.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +28,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,16 +43,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
 import coil.compose.AsyncImage
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.TvProgram
@@ -91,7 +83,6 @@ fun genreGradient(genres: List<String>, seed: String): List<Color> {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun TvSelectableChip(
     label: String,
@@ -99,30 +90,19 @@ fun TvSelectableChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    UniversalClickableSurface(
         onClick = onClick,
         modifier = modifier,
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(20.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) TvPalette.Accent.copy(alpha = 0.22f) else TvPalette.SurfaceElevated,
-            focusedContainerColor = if (selected) TvPalette.Accent else TvPalette.SurfaceHighlight,
-            contentColor = if (selected) TvPalette.Accent else TvPalette.TextSecondary,
-            focusedContentColor = if (selected) Color(0xFF041421) else TvPalette.TextPrimary
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (selected) TvPalette.Accent else TvPalette.BorderSubtle
-                ),
-                shape = RoundedCornerShape(20.dp)
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, TvPalette.Accent),
-                shape = RoundedCornerShape(20.dp)
-            )
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f)
+        shape = RoundedCornerShape(20.dp),
+        containerColor = if (selected) TvPalette.Accent.copy(alpha = 0.22f) else TvPalette.SurfaceElevated,
+        focusedContainerColor = if (selected) TvPalette.Accent else TvPalette.SurfaceHighlight,
+        contentColor = if (selected) TvPalette.Accent else TvPalette.TextSecondary,
+        focusedContentColor = if (selected) Color(0xFF041421) else TvPalette.TextPrimary,
+        borderColor = if (selected) TvPalette.Accent else TvPalette.BorderSubtle,
+        focusedBorderColor = TvPalette.Accent,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.04f
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -148,7 +128,6 @@ fun TvSelectableChip(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun ProgramCard(
     recommended: RecommendedProgram,
@@ -169,25 +148,17 @@ fun ProgramCard(
         modifier.fillMaxWidth().height(216.dp)
     }
 
-    Surface(
+    UniversalClickableSurface(
         onClick = onClick,
         modifier = sizeModifier,
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(14.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = TvPalette.Surface,
-            focusedContainerColor = TvPalette.SurfaceElevated
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(
-                border = BorderStroke(1.dp, TvPalette.BorderSubtle),
-                shape = RoundedCornerShape(14.dp)
-            ),
-            focusedBorder = Border(
-                border = BorderStroke(2.5.dp, TvPalette.Accent),
-                shape = RoundedCornerShape(14.dp)
-            )
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+        shape = RoundedCornerShape(14.dp),
+        containerColor = TvPalette.Surface,
+        focusedContainerColor = TvPalette.SurfaceElevated,
+        borderColor = TvPalette.BorderSubtle,
+        focusedBorderColor = TvPalette.Accent,
+        borderWidth = 1.dp,
+        focusedBorderWidth = 2.5.dp,
+        focusedScale = 1.03f
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Top visual backdrop area
@@ -396,7 +367,7 @@ fun StatusPill(text: String, color: Color) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HeroSpotlightBanner(
     recommended: RecommendedProgram,
@@ -485,19 +456,11 @@ fun HeroSpotlightBanner(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = onOpenDetails,
-                    colors = ButtonDefaults.colors(
-                        containerColor = TvPalette.Accent,
-                        contentColor = Color(0xFF041421),
-                        focusedContainerColor = Color.White,
-                        focusedContentColor = Color(0xFF041421)
-                    )
-                ) {
+                UniversalPrimaryButton(onClick = onOpenDetails) {
                     Text("Program Details", fontWeight = FontWeight.Bold)
                 }
 
-                OutlinedButton(onClick = onToggleBookmark) {
+                UniversalOutlinedButton(onClick = onToggleBookmark) {
                     Icon(
                         imageVector = if (recommended.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                         contentDescription = null,
@@ -511,7 +474,7 @@ fun HeroSpotlightBanner(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProgramDetailOverlay(
     recommended: RecommendedProgram,
@@ -566,7 +529,7 @@ fun ProgramDetailOverlay(
                     }
                 }
 
-                OutlinedButton(onClick = onClose) {
+                UniversalOutlinedButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
                     if (!adaptive.isCompactPhone) {
                         Spacer(Modifier.width(6.dp))
@@ -593,7 +556,6 @@ fun ProgramDetailOverlay(
                 )
             }
 
-            // Responsive metadata grid that wraps cleanly on phones and spreads on TV
             FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -656,12 +618,10 @@ fun ProgramDetailOverlay(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
+                UniversalPrimaryButton(
                     onClick = onToggleBookmark,
-                    colors = ButtonDefaults.colors(
-                        containerColor = if (recommended.isBookmarked) TvPalette.Gold else TvPalette.Accent,
-                        contentColor = Color(0xFF041421)
-                    )
+                    containerColor = if (recommended.isBookmarked) TvPalette.Gold else TvPalette.Accent,
+                    contentColor = Color(0xFF041421)
                 ) {
                     Icon(
                         imageVector = if (recommended.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -675,7 +635,7 @@ fun ProgramDetailOverlay(
                     )
                 }
 
-                OutlinedButton(onClick = onClose) {
+                UniversalOutlinedButton(onClick = onClose) {
                     Text("Back to Guide")
                 }
             }

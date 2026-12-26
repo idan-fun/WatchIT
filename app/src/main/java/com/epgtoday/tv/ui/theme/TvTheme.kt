@@ -1,14 +1,13 @@
 package com.epgtoday.tv.ui.theme
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Typography
-import androidx.tv.material3.darkColorScheme
 
 object TvPalette {
     val Canvas = Color(0xFF0A0F1A)
@@ -26,8 +25,7 @@ object TvPalette {
     val BorderSubtle = Color(0xFF2B3B59)
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-private val EpgDarkColorScheme = darkColorScheme(
+private val WatchItDarkColorScheme = darkColorScheme(
     primary = TvPalette.Accent,
     onPrimary = Color(0xFF031525),
     primaryContainer = TvPalette.AccentDark,
@@ -40,12 +38,12 @@ private val EpgDarkColorScheme = darkColorScheme(
     onSurface = TvPalette.TextPrimary,
     surfaceVariant = TvPalette.SurfaceElevated,
     onSurfaceVariant = TvPalette.TextSecondary,
+    outline = TvPalette.BorderSubtle,
     error = TvPalette.DangerRed,
     onError = Color.White
 )
 
-@OptIn(ExperimentalTvMaterial3Api::class)
-private val EpgTvTypography = Typography(
+private val WatchItTypography = Typography(
     displaySmall = TextStyle(
         fontWeight = FontWeight.Bold,
         fontSize = 34.sp,
@@ -84,12 +82,11 @@ private val EpgTvTypography = Typography(
     )
 )
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun EpgTvTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = EpgDarkColorScheme,
-        typography = EpgTvTypography,
+        colorScheme = WatchItDarkColorScheme,
+        typography = WatchItTypography,
         content = content
     )
 }

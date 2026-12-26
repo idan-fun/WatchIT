@@ -12,21 +12,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
 import com.epgtoday.tv.ui.MainUiState
 import com.epgtoday.tv.ui.components.ProgramCard
 import com.epgtoday.tv.ui.theme.TvPalette
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun WatchlistScreen(
     state: MainUiState,

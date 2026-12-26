@@ -16,8 +16,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,10 +27,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Text
 import com.epgtoday.tv.model.LocalTimeFilter
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.SortOption
@@ -36,12 +34,13 @@ import com.epgtoday.tv.ui.LocalAdaptiveLayout
 import com.epgtoday.tv.ui.MainUiState
 import com.epgtoday.tv.ui.components.ProgramCard
 import com.epgtoday.tv.ui.components.TvSelectableChip
+import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.theme.TvPalette
 import java.time.format.DateTimeFormatter
 
 private val CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BrowseFilterScreen(
     state: MainUiState,
@@ -70,7 +69,6 @@ fun BrowseFilterScreen(
         contentPadding = PaddingValues(vertical = if (adaptive.isCompactPhone) 16.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
         item {
             if (adaptive.isCompactPhone) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -84,7 +82,7 @@ fun BrowseFilterScreen(
                         fontSize = 12.sp
                     )
                     if (filter.activeFilterCount > 0) {
-                        OutlinedButton(onClick = onClearFilters) {
+                        UniversalOutlinedButton(onClick = onClearFilters) {
                             Text("Clear Filters (${filter.activeFilterCount})")
                         }
                     }
@@ -108,7 +106,7 @@ fun BrowseFilterScreen(
                     }
 
                     if (filter.activeFilterCount > 0) {
-                        OutlinedButton(onClick = onClearFilters) {
+                        UniversalOutlinedButton(onClick = onClearFilters) {
                             Text("Clear All Filters (${filter.activeFilterCount})")
                         }
                     }
@@ -116,7 +114,6 @@ fun BrowseFilterScreen(
             }
         }
 
-        // Filter Panel Card
         item {
             Column(
                 modifier = Modifier
@@ -126,7 +123,6 @@ fun BrowseFilterScreen(
                     .padding(if (adaptive.isCompactPhone) 14.dp else 18.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Sort Options
                 FilterRowSection(title = "SORT BY") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(SortOption.entries) { option ->
@@ -139,7 +135,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Local Time Window
                 FilterRowSection(title = "LOCAL TIME (${state.localZoneId.id})") {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(LocalTimeFilter.entries) { tf ->
@@ -164,7 +159,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Custom Hour Steppers (wraps nicely on narrow phones)
                 if (filter.timeFilter == LocalTimeFilter.CUSTOM) {
                     FlowRow(
                         modifier = Modifier
@@ -196,7 +190,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Language Filter
                 if (facets.languages.isNotEmpty()) {
                     FilterRowSection(title = "LANGUAGE") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -211,7 +204,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Country Filter
                 if (facets.countries.isNotEmpty()) {
                     FilterRowSection(title = "COUNTRY") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,7 +218,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Genre Filter
                 if (facets.genres.isNotEmpty()) {
                     FilterRowSection(title = "GENRE") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -241,7 +232,6 @@ fun BrowseFilterScreen(
                     }
                 }
 
-                // Min Rating & Search (stacked on compact phone, side-by-side on TV/tablet)
                 val thresholds = listOf(null to "Any", 7.0 to "7.0+ ★", 8.0 to "8.0+ ★", 8.5 to "8.5+ ★", 9.0 to "9.0+ ★")
                 if (adaptive.isCompactPhone) {
                     FilterRowSection(title = "MINIMUM RATING") {
@@ -313,7 +303,6 @@ fun BrowseFilterScreen(
             }
         }
 
-        // Results Section Header
         item {
             Text(
                 text = "Results (${results.size}) — ${filter.sortOption.label}",
@@ -388,7 +377,6 @@ private fun FilterRowSection(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun HourStepper(
     label: String,
@@ -401,7 +389,7 @@ private fun HourStepper(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(text = "$label:", color = TvPalette.TextSecondary, fontSize = 13.sp)
-        OutlinedButton(onClick = { onChange((hour - 1).coerceAtLeast(0)) }) {
+        UniversalOutlinedButton(onClick = { onChange((hour - 1).coerceAtLeast(0)) }) {
             Text("-")
         }
         Text(
@@ -410,7 +398,7 @@ private fun HourStepper(
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp
         )
-        OutlinedButton(onClick = { onChange((hour + 1).coerceAtMost(maxHour)) }) {
+        UniversalOutlinedButton(onClick = { onChange((hour + 1).coerceAtMost(maxHour)) }) {
             Text("+")
         }
     }

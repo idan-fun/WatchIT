@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,10 +26,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Text
 import com.epgtoday.tv.R
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.SortOption
@@ -36,6 +34,7 @@ import com.epgtoday.tv.ui.MainUiState
 import com.epgtoday.tv.ui.components.HeroSpotlightBanner
 import com.epgtoday.tv.ui.components.ProgramCard
 import com.epgtoday.tv.ui.components.TvSelectableChip
+import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.theme.TvPalette
 import java.time.Instant
 import java.time.ZoneId
@@ -43,7 +42,6 @@ import java.time.format.DateTimeFormatter
 
 private val HEADER_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d • HH:mm")
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: MainUiState,
@@ -65,7 +63,6 @@ fun HomeScreen(
         contentPadding = PaddingValues(vertical = if (adaptive.isCompactPhone) 16.dp else 22.dp),
         verticalArrangement = Arrangement.spacedBy(if (adaptive.isCompactPhone) 18.dp else 22.dp)
     ) {
-        // Header with live local clock, timezone, and quick actions
         item {
             if (adaptive.isCompactPhone) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -95,19 +92,19 @@ fun HomeScreen(
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            OutlinedButton(onClick = onOpenBrowseFilters) {
+                            UniversalOutlinedButton(onClick = onOpenBrowseFilters) {
                                 val badge = if (activeFilterCount > 0) " ($activeFilterCount)" else ""
                                 Text("Filters$badge")
                             }
                         }
                         item {
-                            OutlinedButton(onClick = onOpenSources) {
+                            UniversalOutlinedButton(onClick = onOpenSources) {
                                 val enabledCount = state.sources.count { it.enabled }
                                 Text("EPG Links ($enabledCount)")
                             }
                         }
                         item {
-                            OutlinedButton(onClick = onOpenTipJar) {
+                            UniversalOutlinedButton(onClick = onOpenTipJar) {
                                 Text("\uD83C\uDF75 Buy Me a Tea")
                             }
                         }
@@ -132,11 +129,11 @@ fun HomeScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedButton(onClick = onOpenBrowseFilters) {
+                        UniversalOutlinedButton(onClick = onOpenBrowseFilters) {
                             val badge = if (activeFilterCount > 0) " ($activeFilterCount active)" else ""
                             Text("Filter & Sort$badge")
                         }
-                        OutlinedButton(onClick = onOpenSources) {
+                        UniversalOutlinedButton(onClick = onOpenSources) {
                             val enabledCount = state.sources.count { it.enabled }
                             Text("EPG Links ($enabledCount)")
                         }
@@ -145,7 +142,6 @@ fun HomeScreen(
             }
         }
 
-        // Quick Sort bar
         item {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -169,7 +165,6 @@ fun HomeScreen(
             }
         }
 
-        // Hero Spotlight
         val hero = state.bundle.heroSpotlight
         if (hero != null) {
             item {
@@ -199,7 +194,6 @@ fun HomeScreen(
             }
         }
 
-        // Shelf 1: Filtered & Sorted results (when filters or explicit rating/time sort are active)
         if (state.bundle.filteredAndSorted.isNotEmpty() &&
             (activeFilterCount > 0 || state.filterState.sortOption != SortOption.RECOMMENDED)
         ) {
@@ -215,7 +209,6 @@ fun HomeScreen(
             }
         }
 
-        // Shelf 2: Recommended For You Today
         if (state.bundle.topRecommended.isNotEmpty()) {
             item {
                 ProgramShelf(
@@ -229,7 +222,6 @@ fun HomeScreen(
             }
         }
 
-        // Shelf 3: On Now & Starting Soon
         if (state.bundle.onNowAndSoon.isNotEmpty()) {
             item {
                 ProgramShelf(
@@ -243,7 +235,6 @@ fun HomeScreen(
             }
         }
 
-        // Shelf 4: Top Rated Today
         if (state.bundle.topRatedToday.isNotEmpty()) {
             item {
                 ProgramShelf(
@@ -261,7 +252,6 @@ fun HomeScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ProgramShelf(
     title: String,

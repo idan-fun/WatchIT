@@ -1,11 +1,7 @@
 package com.epgtoday.tv.ui
 
-import androidx.compose.foundation.Image
-import androidx.compose.ui.res.painterResource
-import com.epgtoday.tv.R
-
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,9 +27,12 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -45,27 +44,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Surface
-import androidx.tv.material3.Text
+import com.epgtoday.tv.R
 import com.epgtoday.tv.ui.components.ProgramDetailOverlay
 import com.epgtoday.tv.ui.components.TipJarOverlay
+import com.epgtoday.tv.ui.components.UniversalClickableSurface
+import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.screens.BrowseFilterScreen
 import com.epgtoday.tv.ui.screens.HomeScreen
 import com.epgtoday.tv.ui.screens.SourcesScreen
 import com.epgtoday.tv.ui.screens.WatchlistScreen
 import com.epgtoday.tv.ui.theme.TvPalette
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun EpgTvApp(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -88,7 +82,6 @@ fun EpgTvApp(viewModel: MainViewModel) {
                 .then(if (!adaptive.isTv) Modifier.statusBarsPadding() else Modifier)
         ) {
             if (adaptive.isCompactPhone) {
-                // Phone layout: content on top + touch-friendly bottom navigation bar
                 Column(modifier = Modifier.fillMaxSize()) {
                     MainContentArea(
                         state = state,
@@ -107,7 +100,6 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     )
                 }
             } else {
-                // Google TV / Tablet layout: left D-pad navigation rail + wide content canvas
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -133,7 +125,6 @@ fun EpgTvApp(viewModel: MainViewModel) {
                 }
             }
 
-            // Program Details Modal Overlay (adapts to TV and phone)
             state.selectedProgram?.let { selected ->
                 ProgramDetailOverlay(
                     recommended = selected,
@@ -144,7 +135,6 @@ fun EpgTvApp(viewModel: MainViewModel) {
                 )
             }
 
-            // Optional Buy Me a Tea Modal Overlay
             if (showTipJar) {
                 TipJarOverlay(onClose = { showTipJar = false })
             }
@@ -152,7 +142,6 @@ fun EpgTvApp(viewModel: MainViewModel) {
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun MainContentArea(
     state: MainUiState,
@@ -178,7 +167,7 @@ private fun MainContentArea(
                         .weight(1f)
                         .padding(end = 10.dp)
                 )
-                OutlinedButton(onClick = viewModel::dismissBanner) {
+                UniversalOutlinedButton(onClick = viewModel::dismissBanner) {
                     Text("Dismiss")
                 }
             }
@@ -310,7 +299,6 @@ private fun PhoneBottomNavBar(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun TvNavigationRail(
     current: TvDestination,
@@ -403,7 +391,6 @@ private fun TvNavigationRail(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun RailNavItem(
     icon: ImageVector,
@@ -412,23 +399,19 @@ private fun RailNavItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    Surface(
+    UniversalClickableSurface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) TvPalette.Accent.copy(alpha = 0.2f) else Color.Transparent,
-            focusedContainerColor = TvPalette.Accent,
-            contentColor = if (selected) TvPalette.Accent else TvPalette.TextSecondary,
-            focusedContentColor = Color(0xFF041421)
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = BorderStroke(2.dp, Color.White),
-                shape = RoundedCornerShape(12.dp)
-            )
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f)
+        shape = RoundedCornerShape(12.dp),
+        containerColor = if (selected) TvPalette.Accent.copy(alpha = 0.2f) else Color.Transparent,
+        focusedContainerColor = TvPalette.Accent,
+        contentColor = if (selected) TvPalette.Accent else TvPalette.TextSecondary,
+        focusedContentColor = Color(0xFF041421),
+        borderColor = Color.Transparent,
+        focusedBorderColor = Color.White,
+        borderWidth = 0.dp,
+        focusedBorderWidth = 2.dp,
+        focusedScale = 1.03f
     ) {
         Row(
             modifier = Modifier

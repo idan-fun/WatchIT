@@ -18,12 +18,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,22 +37,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.Text
 import com.epgtoday.tv.model.EpgSource
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
 import com.epgtoday.tv.ui.MainUiState
 import com.epgtoday.tv.ui.components.StatusPill
 import com.epgtoday.tv.ui.components.TvSelectableChip
+import com.epgtoday.tv.ui.components.UniversalOutlinedButton
+import com.epgtoday.tv.ui.components.UniversalPrimaryButton
 import com.epgtoday.tv.ui.theme.TvPalette
 import java.time.Instant
 import java.time.ZoneId
@@ -80,7 +82,6 @@ private val QUICK_PRESETS = listOf(
     )
 )
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun SourcesScreen(
     state: MainUiState,
@@ -90,8 +91,23 @@ fun SourcesScreen(
     onRefreshAll: () -> Unit
 ) {
     val adaptive = LocalAdaptiveLayout.current
+    val focusManager = LocalFocusManager.current
     var nameInput by remember { mutableStateOf("") }
     var urlInput by remember { mutableStateOf("") }
+    var urlError by remember { mutableStateOf<String?>(null) }
+
+    fun submitNewFeed() {
+        val trimmedUrl = urlInput.trim()
+        if (trimmedUrl.isBlank()) {
+            urlError = "Please enter an XMLTV EPG URL (e.g. https://.../guide.xml.gz)"
+            return
+        }
+        urlError = null
+        onAddSource(nameInput, trimmedUrl)
+        nameInput = ""
+        urlInput = ""
+        focusManager.clearFocus()
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -100,7 +116,6 @@ fun SourcesScreen(
         contentPadding = PaddingValues(vertical = if (adaptive.isCompactPhone) 16.dp else 22.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
         item {
             if (adaptive.isCompactPhone) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -113,12 +128,9 @@ fun SourcesScreen(
                         color = TvPalette.TextMuted,
                         fontSize = 12.sp
                     )
-                    Button(
+                    UniversalPrimaryButton(
                         onClick = onRefreshAll,
-                        colors = ButtonDefaults.colors(
-                            containerColor = TvPalette.Accent,
-                            contentColor = Color(0xFF041421)
-                        )
+                        enabled = !state.isSyncing
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -143,12 +155,9 @@ fun SourcesScreen(
                         )
                     }
 
-                    Button(
+                    UniversalPrimaryButton(
                         onClick = onRefreshAll,
-                        colors = ButtonDefaults.colors(
-                            containerColor = TvPalette.Accent,
-                            contentColor = Color(0xFF041421)
-                        )
+                        enabled = !state.isSyncing
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -158,7 +167,6 @@ fun SourcesScreen(
             }
         }
 
-        // Add New EPG Link Card
         item {
             Column(
                 modifier = Modifier
@@ -177,7 +185,8 @@ fun SourcesScreen(
                     focusedTextColor = TvPalette.TextPrimary,
                     unfocusedTextColor = TvPalette.TextPrimary,
                     focusedBorderColor = TvPalette.Accent,
-                    unfocusedBorderColor = TvPalette.BorderSubtle
+                    unfocusedBorderColor = TvPalette.BorderSubtle,
+                    errorBorderColor = TvPalette.DangerRed
                 )
 
                 if (adaptive.isCompactPhone) {
@@ -186,29 +195,33 @@ fun SourcesScreen(
                         onValueChange = { nameInput = it },
                         singleLine = true,
                         label = { Text("Feed Label (optional)", color = TvPalette.TextMuted) },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                         colors = textFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = urlInput,
-                        onValueChange = { urlInput = it },
+                        onValueChange = {
+                            urlInput = it
+                            if (urlError != null) urlError = null
+                        },
                         singleLine = true,
+                        isError = urlError != null,
                         label = { Text("https://example.com/guide.xml or .xml.gz", color = TvPalette.TextMuted) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitNewFeed() }),
                         colors = textFieldColors,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Button(
-                        onClick = {
-                            if (urlInput.isNotBlank()) {
-                                onAddSource(nameInput, urlInput)
-                                nameInput = ""
-                                urlInput = ""
-                            }
-                        },
-                        colors = ButtonDefaults.colors(
-                            containerColor = TvPalette.Accent,
-                            contentColor = Color(0xFF041421)
-                        )
+                    urlError?.let { err ->
+                        Text(text = err, color = TvPalette.DangerRed, fontSize = 12.sp)
+                    }
+                    UniversalPrimaryButton(
+                        onClick = ::submitNewFeed,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -225,40 +238,40 @@ fun SourcesScreen(
                             onValueChange = { nameInput = it },
                             singleLine = true,
                             label = { Text("Feed Label (optional)", color = TvPalette.TextMuted) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             colors = textFieldColors,
                             modifier = Modifier.weight(0.8f)
                         )
 
                         OutlinedTextField(
                             value = urlInput,
-                            onValueChange = { urlInput = it },
+                            onValueChange = {
+                                urlInput = it
+                                if (urlError != null) urlError = null
+                            },
                             singleLine = true,
+                            isError = urlError != null,
                             label = { Text("https://example.com/guide.xml or .xml.gz", color = TvPalette.TextMuted) },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { submitNewFeed() }),
                             colors = textFieldColors,
                             modifier = Modifier.weight(1.7f)
                         )
 
-                        Button(
-                            onClick = {
-                                if (urlInput.isNotBlank()) {
-                                    onAddSource(nameInput, urlInput)
-                                    nameInput = ""
-                                    urlInput = ""
-                                }
-                            },
-                            colors = ButtonDefaults.colors(
-                                containerColor = TvPalette.Accent,
-                                contentColor = Color(0xFF041421)
-                            )
-                        ) {
+                        UniversalPrimaryButton(onClick = ::submitNewFeed) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Add & Parse", fontWeight = FontWeight.Bold)
                         }
                     }
+                    urlError?.let { err ->
+                        Text(text = err, color = TvPalette.DangerRed, fontSize = 12.sp)
+                    }
                 }
 
-                // Quick-add public XMLTV feeds
                 Text(
                     text = if (adaptive.isTv) {
                         "Quick-Add Public XMLTV Presets (or paste any custom URL above using Google TV phone remote):"
@@ -285,7 +298,6 @@ fun SourcesScreen(
             }
         }
 
-        // Configured Sources List
         item {
             Text(
                 text = "Configured EPG Sources (${state.sources.size})",
@@ -307,7 +319,7 @@ fun SourcesScreen(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SourceRowCard(
     source: EpgSource,
@@ -348,10 +360,10 @@ private fun SourceRowCard(
                 fontSize = 12.sp
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onToggle) {
+                UniversalOutlinedButton(onClick = onToggle) {
                     Text(if (source.enabled) "Disable" else "Enable")
                 }
-                OutlinedButton(onClick = onRemove) {
+                UniversalOutlinedButton(onClick = onRemove) {
                     Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Remove")
@@ -397,10 +409,10 @@ private fun SourceRowCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = onToggle) {
+                UniversalOutlinedButton(onClick = onToggle) {
                     Text(if (source.enabled) "Disable" else "Enable")
                 }
-                OutlinedButton(onClick = onRemove) {
+                UniversalOutlinedButton(onClick = onRemove) {
                     Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Remove")
