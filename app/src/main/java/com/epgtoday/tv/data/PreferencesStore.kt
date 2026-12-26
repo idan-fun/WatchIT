@@ -47,6 +47,10 @@ class PreferencesStore(private val context: Context) {
         prefs[KEY_OMDB_API_KEY].orEmpty()
     }
 
+    val selectedChannelsFlow: Flow<Set<String>> = context.epgDataStore.data.map { prefs ->
+        prefs[KEY_SELECTED_CHANNELS] ?: emptySet()
+    }
+
     suspend fun saveSources(sources: List<EpgSource>) {
         context.epgDataStore.edit { prefs ->
             prefs[KEY_EPG_SOURCES] = json.encodeToString(sources)
@@ -78,6 +82,12 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun saveSelectedChannels(channelKeys: Set<String>) {
+        context.epgDataStore.edit { prefs ->
+            prefs[KEY_SELECTED_CHANNELS] = channelKeys
+        }
+    }
+
     suspend fun saveOmdbApiKey(apiKey: String) {
         context.epgDataStore.edit { prefs ->
             val clean = apiKey.trim()
@@ -93,6 +103,7 @@ class PreferencesStore(private val context: Context) {
         private val KEY_EPG_SOURCES = stringPreferencesKey("epg_sources_json")
         private val KEY_BOOKMARKS = stringSetPreferencesKey("bookmarked_program_ids")
         private val KEY_PREFERRED_GENRES = stringSetPreferencesKey("preferred_genres")
+        private val KEY_SELECTED_CHANNELS = stringSetPreferencesKey("selected_channel_keys")
         private val KEY_OMDB_API_KEY = stringPreferencesKey("omdb_api_key")
 
         const val BUILTIN_SAMPLE_URL = "sample://builtin-today-epg"

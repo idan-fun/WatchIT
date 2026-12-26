@@ -45,8 +45,11 @@ private val CLOCK_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 fun BrowseFilterScreen(
     state: MainUiState,
     onToggleLanguage: (String) -> Unit,
+    onClearLanguages: () -> Unit,
     onToggleCountry: (String) -> Unit,
+    onClearCountries: () -> Unit,
     onToggleGenre: (String) -> Unit,
+    onClearGenres: () -> Unit,
     onSelectTimeFilter: (LocalTimeFilter) -> Unit,
     onAdjustCustomHours: (Int, Int) -> Unit,
     onToggleIncludeEnded: () -> Unit,
@@ -193,6 +196,13 @@ fun BrowseFilterScreen(
                 if (facets.languages.isNotEmpty()) {
                     FilterRowSection(title = "LANGUAGE") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "lang_any") {
+                                TvSelectableChip(
+                                    label = "Any",
+                                    selected = filter.selectedLanguages.isEmpty(),
+                                    onClick = onClearLanguages
+                                )
+                            }
                             items(facets.languages) { lang ->
                                 TvSelectableChip(
                                     label = lang,
@@ -207,6 +217,13 @@ fun BrowseFilterScreen(
                 if (facets.countries.isNotEmpty()) {
                     FilterRowSection(title = "COUNTRY") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "country_any") {
+                                TvSelectableChip(
+                                    label = "Any",
+                                    selected = filter.selectedCountries.isEmpty(),
+                                    onClick = onClearCountries
+                                )
+                            }
                             items(facets.countries) { country ->
                                 TvSelectableChip(
                                     label = country,
@@ -221,6 +238,13 @@ fun BrowseFilterScreen(
                 if (facets.genres.isNotEmpty()) {
                     FilterRowSection(title = "GENRE") {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item(key = "genre_any") {
+                                TvSelectableChip(
+                                    label = "Any",
+                                    selected = filter.selectedGenres.isEmpty(),
+                                    onClick = onClearGenres
+                                )
+                            }
                             items(facets.genres) { genre ->
                                 TvSelectableChip(
                                     label = genre,

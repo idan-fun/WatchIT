@@ -12,6 +12,8 @@ import com.epgtoday.tv.data.SourceSyncProgress
 import com.epgtoday.tv.domain.AvailableFilterFacets
 import com.epgtoday.tv.domain.RecommendationEngine
 import com.epgtoday.tv.domain.TodayRecommendationsBundle
+import com.epgtoday.tv.model.ChannelOption
+import com.epgtoday.tv.model.ChannelTimeline
 import com.epgtoday.tv.model.EpgSource
 import com.epgtoday.tv.model.LocalTimeFilter
 import com.epgtoday.tv.model.ProgramFilterState
@@ -35,6 +37,7 @@ import java.util.UUID
 
 enum class TvDestination(val label: String) {
     HOME("Today"),
+    CHANNELS("Channels"),
     BROWSE("Filter & Sort"),
     SOURCES("EPG Links"),
     WATCHLIST("Watchlist")
@@ -73,6 +76,10 @@ data class MainUiState(
         facets = AvailableFilterFacets(emptyList(), emptyList(), emptyList()),
         totalTodayCount = 0
     ),
+    val availableChannels: List<ChannelOption> = emptyList(),
+    val selectedChannelKeys: Set<String> = emptySet(),
+    val channelSearchQuery: String = "",
+    val channelTimelines: List<ChannelTimeline> = emptyList(),
     val bookmarkedPrograms: List<RecommendedProgram> = emptyList(),
     val selectedProgram: RecommendedProgram? = null,
     val totalChannels: Int = 0,
@@ -128,6 +135,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update { it.copy(omdbApiKey = key) }
                 }
             }
+            launch {
+                preferencesStore.selectedChannelsFlow.collect { savedChannels ->
+                    if (savedChannels != _uiState.value.selectedChannelKeys) {
+                        _uiState.update { it.copy(selectedChannelKeys = savedChannels) }
+                        recomputeRecommendations(forceImmediate = true)
+                    }
+                }
+            }
             // Live local clock ticker every 30s so "On Now", progress bars, and local time stay accurate
             launch {
                 while (true) {
@@ -179,6 +194,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
+    fun clearLanguages() {
+        if (_uiState.value.filterState.selectedLanguages.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(filterState = state.filterState.copy(selectedLanguages = emptySet()))
+        }
+        recomputeRecommendations(forceImmediate = true)
+    }
+
     fun toggleCountry(country: String) {
         _uiState.update { state ->
             val current = state.filterState.selectedCountries
@@ -188,6 +211,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
     }
 
+    fun clearCountries() {
+        if (_uiState.value.filterState.selectedCountries.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(filterState = state.filterState.copy(selectedCountries = emptySet()))
+        }
+        recomputeRecommendations(forceImmediate = true)
+    }
+
     fun toggleGenre(genre: String) {
         _uiState.update { state ->
             val current = state.filterState.selectedGenres
@@ -195,6 +226,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(filterState = state.filterState.copy(selectedGenres = next))
         }
         recomputeRecommendations(forceImmediate = true, enrichFilteredAfter = true)
+    }
+
+    fun clearGenres() {
+        if (_uiState.value.filterState.selectedGenres.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(filterState = state.filterState.copy(selectedGenres = emptySet()))
+        }
+        recomputeRecommendations(forceImmediate = true)
+    }
+
+    fun setChannelSearchQuery(query: String) {
+        _uiState.update { it.copy(channelSearchQuery = query) }
+    }
+
+    fun toggleChannelSelection(channelKey: String) {
+        val current = _uiState.value.selectedChannelKeys
+        val next = if (channelKey in current) current - channelKey else current + channelKey
+        _uiState.update { it.copy(selectedChannelKeys = next) }
+        viewModelScope.launch {
+            preferencesStore.saveSelectedChannels(next)
+        }
+        recomputeRecommendations(forceImmediate = true, enrichChannelTimelinesAfter = channelKey in next)
+    }
+
+    fun clearSelectedChannels() {
+        if (_uiState.value.selectedChannelKeys.isEmpty()) return
+        _uiState.update { it.copy(selectedChannelKeys = emptySet(), channelTimelines = emptyList()) }
+        viewModelScope.launch {
+            preferencesStore.saveSelectedChannels(emptySet())
+        }
+    }
+
+    fun showStatusBanner(message: String) {
+        _uiState.update {
+            it.copy(
+                statusBanner = message,
+                statusBannerIsSourceError = false
+            )
+        }
     }
 
     fun setTimeFilter(timeFilter: LocalTimeFilter) {
@@ -267,6 +337,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
             }
             ?: state.bundle.topRecommended.firstOrNull {
+                it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
+            }
+            ?: state.channelTimelines.asSequence().flatMap { it.programs.asSequence() }.firstOrNull {
                 it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
             }
             ?: state.bookmarkedPrograms.firstOrNull {
@@ -578,7 +651,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun recomputeRecommendations(
         forceImmediate: Boolean = false,
-        enrichFilteredAfter: Boolean = false
+        enrichFilteredAfter: Boolean = false,
+        enrichChannelTimelinesAfter: Boolean = false
     ) {
         if (!forceImmediate) {
             if (recomputeJob?.isActive == true) return
@@ -596,6 +670,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val bundle = engine.buildTodayBundle(
                 allPrograms = programsSnapshot,
                 filterState = state.filterState,
+                bookmarkedIds = bookmarksSnapshot,
+                preferredGenres = genresSnapshot,
+                now = state.now,
+                zoneId = state.localZoneId
+            )
+
+            val availableChannels = engine.extractDeduplicatedChannels(
+                allPrograms = programsSnapshot,
+                now = state.now
+            )
+            val channelTimelines = engine.buildChannelTimelines(
+                allPrograms = programsSnapshot,
+                selectedChannelKeys = state.selectedChannelKeys,
+                availableChannels = availableChannels,
                 bookmarkedIds = bookmarksSnapshot,
                 preferredGenres = genresSnapshot,
                 now = state.now,
@@ -622,6 +710,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 bundle.filteredAndSorted.firstOrNull(::matchesCurrent)
                     ?: bundle.topRecommended.firstOrNull(::matchesCurrent)
+                    ?: channelTimelines.asSequence().flatMap { it.programs.asSequence() }.firstOrNull(::matchesCurrent)
                     ?: bookmarked.firstOrNull(::matchesCurrent)
                     ?: current.copy(isBookmarked = engine.isProgramBookmarked(current.program, bookmarksSnapshot))
             }
@@ -630,17 +719,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     bundle = bundle,
+                    availableChannels = availableChannels,
+                    channelTimelines = channelTimelines,
                     bookmarkedPrograms = bookmarked,
                     selectedProgram = updatedSelected
                 )
             }
 
-            if (enrichFilteredAfter && !_uiState.value.isSyncing && enrichJob?.isActive != true) {
-                val unratedFiltered = bundle.filteredAndSorted
-                    .map { it.program }
-                    .filter { it.rating == null }
-                if (unratedFiltered.isNotEmpty()) {
-                    launchRatingEnrichment(unratedFiltered, maxTitles = 18)
+            if ((enrichFilteredAfter || enrichChannelTimelinesAfter) &&
+                !_uiState.value.isSyncing &&
+                enrichJob?.isActive != true
+            ) {
+                val unratedTargets = if (enrichChannelTimelinesAfter) {
+                    channelTimelines.flatMap { it.programs }.map { it.program }.filter { it.rating == null }
+                } else {
+                    bundle.filteredAndSorted.map { it.program }.filter { it.rating == null }
+                }
+                if (unratedTargets.isNotEmpty()) {
+                    launchRatingEnrichment(unratedTargets, maxTitles = 18)
                 }
             }
         }

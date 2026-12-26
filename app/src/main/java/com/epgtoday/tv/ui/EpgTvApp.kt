@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.EmojiFoodBeverage
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import com.epgtoday.tv.ui.components.TipJarOverlay
 import com.epgtoday.tv.ui.components.UniversalClickableSurface
 import com.epgtoday.tv.ui.components.UniversalOutlinedButton
 import com.epgtoday.tv.ui.screens.BrowseFilterScreen
+import com.epgtoday.tv.ui.screens.ChannelsScreen
 import com.epgtoday.tv.ui.screens.HomeScreen
 import com.epgtoday.tv.ui.screens.SourcesScreen
 import com.epgtoday.tv.ui.screens.WatchlistScreen
@@ -65,7 +68,15 @@ import com.epgtoday.tv.ui.theme.TvPalette
 fun EpgTvApp(viewModel: MainViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val adaptive = rememberAdaptiveLayoutInfo()
+    val context = LocalContext.current
+    val tiviMateInstalled = remember(context) { TiviMateLauncher.isInstalled(context) }
+    val showTiviMateAction = tiviMateInstalled || adaptive.isTv
     var showTipJar by remember { mutableStateOf(false) }
+
+    val handleOpenInTiviMate: (String) -> Unit = { channelName ->
+        val message = TiviMateLauncher.launchWithChannel(context, channelName)
+        viewModel.showStatusBanner(message)
+    }
 
     BackHandler(enabled = showTipJar || state.selectedProgram != null || state.currentDestination != TvDestination.HOME) {
         when {
@@ -87,6 +98,8 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     MainContentArea(
                         state = state,
                         viewModel = viewModel,
+                        showTiviMateAction = showTiviMateAction,
+                        onOpenInTiviMate = handleOpenInTiviMate,
                         onOpenTipJar = { showTipJar = true },
                         modifier = Modifier
                             .weight(1f)
@@ -94,6 +107,7 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     )
                     PhoneBottomNavBar(
                         current = state.currentDestination,
+                        selectedChannelsCount = state.selectedChannelKeys.size,
                         activeFilterCount = state.filterState.activeFilterCount,
                         watchlistCount = state.bookmarkedPrograms.size,
                         sourcesCount = state.sources.count { it.enabled },
@@ -109,6 +123,7 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     TvNavigationRail(
                         current = state.currentDestination,
                         isTv = adaptive.isTv,
+                        selectedChannelsCount = state.selectedChannelKeys.size,
                         activeFilterCount = state.filterState.activeFilterCount,
                         watchlistCount = state.bookmarkedPrograms.size,
                         sourcesCount = state.sources.count { it.enabled },
@@ -118,6 +133,8 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     MainContentArea(
                         state = state,
                         viewModel = viewModel,
+                        showTiviMateAction = showTiviMateAction,
+                        onOpenInTiviMate = handleOpenInTiviMate,
                         onOpenTipJar = { showTipJar = true },
                         modifier = Modifier
                             .weight(1f)
@@ -132,7 +149,9 @@ fun EpgTvApp(viewModel: MainViewModel) {
                     now = state.now,
                     zoneId = state.localZoneId,
                     onToggleBookmark = { viewModel.toggleBookmark(selected.program.id) },
-                    onClose = viewModel::closeProgramDetails
+                    onClose = viewModel::closeProgramDetails,
+                    showTiviMateAction = showTiviMateAction,
+                    onOpenInTiviMate = handleOpenInTiviMate
                 )
             }
 
@@ -147,6 +166,8 @@ fun EpgTvApp(viewModel: MainViewModel) {
 private fun MainContentArea(
     state: MainUiState,
     viewModel: MainViewModel,
+    showTiviMateAction: Boolean,
+    onOpenInTiviMate: (String) -> Unit,
     onOpenTipJar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -239,11 +260,24 @@ private fun MainContentArea(
                         onOpenTipJar = onOpenTipJar
                     )
 
+                    TvDestination.CHANNELS -> ChannelsScreen(
+                        state = state,
+                        showTiviMateAction = showTiviMateAction,
+                        onSearchQueryChanged = viewModel::setChannelSearchQuery,
+                        onToggleChannel = viewModel::toggleChannelSelection,
+                        onClearSelectedChannels = viewModel::clearSelectedChannels,
+                        onSelectProgram = viewModel::openProgramDetails,
+                        onOpenInTiviMate = onOpenInTiviMate
+                    )
+
                     TvDestination.BROWSE -> BrowseFilterScreen(
                         state = state,
                         onToggleLanguage = viewModel::toggleLanguage,
+                        onClearLanguages = viewModel::clearLanguages,
                         onToggleCountry = viewModel::toggleCountry,
+                        onClearCountries = viewModel::clearCountries,
                         onToggleGenre = viewModel::toggleGenre,
+                        onClearGenres = viewModel::clearGenres,
                         onSelectTimeFilter = viewModel::setTimeFilter,
                         onAdjustCustomHours = viewModel::adjustCustomHours,
                         onToggleIncludeEnded = viewModel::toggleIncludeEndedToday,
@@ -383,6 +417,7 @@ fun formatCompactCount(count: Int): String {
 @Composable
 private fun PhoneBottomNavBar(
     current: TvDestination,
+    selectedChannelsCount: Int,
     activeFilterCount: Int,
     watchlistCount: Int,
     sourcesCount: Int,
@@ -390,6 +425,7 @@ private fun PhoneBottomNavBar(
 ) {
     val items = listOf(
         Triple(TvDestination.HOME, Icons.Default.Home, null),
+        Triple(TvDestination.CHANNELS, Icons.Default.Tv, selectedChannelsCount.takeIf { it > 0 }?.toString()),
         Triple(TvDestination.BROWSE, Icons.Default.FilterList, activeFilterCount.takeIf { it > 0 }?.toString()),
         Triple(TvDestination.SOURCES, Icons.Default.Link, sourcesCount.toString()),
         Triple(TvDestination.WATCHLIST, Icons.Default.Bookmark, watchlistCount.takeIf { it > 0 }?.toString())
@@ -429,13 +465,15 @@ private fun PhoneBottomNavBar(
                     Text(
                         text = when (dest) {
                             TvDestination.HOME -> "Today"
+                            TvDestination.CHANNELS -> "Channels"
                             TvDestination.BROWSE -> "Filter"
                             TvDestination.SOURCES -> "EPG"
                             TvDestination.WATCHLIST -> "Saved"
                         },
                         color = if (selected) TvPalette.Accent else TvPalette.TextMuted,
                         fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1
                     )
                 },
                 colors = NavigationBarItemDefaults.colors(
@@ -450,6 +488,7 @@ private fun PhoneBottomNavBar(
 private fun TvNavigationRail(
     current: TvDestination,
     isTv: Boolean,
+    selectedChannelsCount: Int,
     activeFilterCount: Int,
     watchlistCount: Int,
     sourcesCount: Int,
@@ -500,6 +539,14 @@ private fun TvNavigationRail(
             badge = null,
             selected = current == TvDestination.HOME,
             onClick = { onSelect(TvDestination.HOME) }
+        )
+
+        RailNavItem(
+            icon = Icons.Default.Tv,
+            label = TvDestination.CHANNELS.label,
+            badge = selectedChannelsCount.takeIf { it > 0 }?.toString(),
+            selected = current == TvDestination.CHANNELS,
+            onClick = { onSelect(TvDestination.CHANNELS) }
         )
 
         RailNavItem(

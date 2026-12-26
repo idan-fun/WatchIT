@@ -311,4 +311,76 @@ class RecommendationEngineTest {
         val grouped = engine.groupDuplicatePrograms(listOf(dune1984, dune2021), now)
         assertEquals(2, grouped.size)
     }
+
+    @Test
+    fun `deduplicates duplicate channel variants while keeping numbered and timeshift channels separate`() {
+        val programs = listOf(
+            programAt("p1", "Show A", startHour = 15).copy(channelId = "hbo.1", channelName = "HBO"),
+            programAt("p2", "Show A", startHour = 15).copy(channelId = "hbo.hd", channelName = "HBO HD"),
+            programAt("p3", "Show B", startHour = 17).copy(channelId = "hbo.fhd", channelName = "HBO [FHD]"),
+            programAt("p4", "Show B", startHour = 17).copy(channelId = "hbo.4k", channelName = "HBO (4K)"),
+            programAt("p5", "Show C", startHour = 19).copy(channelId = "hbo.hevc", channelName = "HBO HEVC RAW"),
+            programAt("p6", "Show D", startHour = 16).copy(channelId = "hbo2.hd", channelName = "HBO 2 HD"),
+            programAt("p7", "Show E", startHour = 16).copy(channelId = "hbo.plus1", channelName = "HBO +1 HD")
+        )
+
+        val channels = engine.extractDeduplicatedChannels(programs, now)
+        assertEquals(listOf("HBO", "HBO +1", "HBO 2"), channels.map { it.displayName })
+
+        val hbo = channels.first { it.channelKey == "hbo" }
+        assertEquals(5, hbo.mergedVariants)
+        assertEquals(3, hbo.upcomingCount)
+    }
+
+    @Test
+    fun `builds chronological deduplicated timelines for multiple selected channels`() {
+        val hboEnded = programAt("h_old", "Morning Film", startHour = 9, durationMin = 90)
+            .copy(channelId = "hbo.1", channelName = "HBO HD")
+        val hboLivePlain = programAt("h_live_1", "Live Special", startHour = 13, durationMin = 120, rating = null)
+            .copy(channelId = "hbo.1", channelName = "HBO HD", description = null)
+        val hboLiveRich = programAt("h_live_2", "Live Special", startHour = 13, durationMin = 120, rating = 8.6)
+            .copy(channelId = "hbo.2", channelName = "HBO FHD", description = "Full synopsis from HD feed.")
+        val hboNext1 = programAt("h_next_1", "Evening Drama", startHour = 16, durationMin = 60)
+            .copy(channelId = "hbo.1", channelName = "HBO HD")
+        // Duplicate of Evening Drama with slight 2-minute EPG drift from another feed
+        val hboNext1Dup = programAt("h_next_1b", "Evening Drama", startHour = 16, durationMin = 60)
+            .copy(
+                channelId = "hbo.3",
+                channelName = "HBO [4K]",
+                startTime = hboNext1.startTime.plusSeconds(120),
+                endTime = hboNext1.endTime.plusSeconds(120)
+            )
+        val hboNext2 = programAt("h_next_2", "Late Movie", startHour = 20, durationMin = 120)
+            .copy(channelId = "hbo.2", channelName = "HBO FHD")
+
+        val espnNext = programAt("e_next", "Championship Match", startHour = 15, durationMin = 120)
+            .copy(channelId = "espn.1", channelName = "ESPN HD")
+        val cnnOther = programAt("c_other", "World News", startHour = 15, durationMin = 60)
+            .copy(channelId = "cnn.1", channelName = "CNN HD")
+
+        val all = listOf(hboEnded, hboLivePlain, hboLiveRich, hboNext2, hboNext1, hboNext1Dup, espnNext, cnnOther)
+        val timelines = engine.buildChannelTimelines(
+            allPrograms = all,
+            selectedChannelKeys = setOf("hbo", "espn"),
+            now = now,
+            zoneId = zone
+        )
+
+        // Only the 2 selected channels appear, sorted alphabetically
+        assertEquals(listOf("ESPN", "HBO"), timelines.map { it.channel.displayName })
+
+        val espnTimeline = timelines[0]
+        assertEquals(listOf("Championship Match"), espnTimeline.programs.map { it.program.title })
+
+        val hboTimeline = timelines[1]
+        // Ended show excluded, duplicates across HBO HD / FHD / 4K merged, ordered chronologically
+        assertEquals(
+            listOf("Live Special", "Evening Drama", "Late Movie"),
+            hboTimeline.programs.map { it.program.title }
+        )
+        // Richest metadata preserved from duplicate variant
+        assertEquals(8.6, hboTimeline.programs[0].program.rating!!, 0.01)
+        assertEquals("Full synopsis from HD feed.", hboTimeline.programs[0].program.description)
+        assertEquals("HBO", hboTimeline.programs[0].program.channelName)
+    }
 }

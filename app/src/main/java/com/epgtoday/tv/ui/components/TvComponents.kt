@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
@@ -579,7 +580,9 @@ fun ProgramDetailOverlay(
     now: Instant,
     zoneId: ZoneId,
     onToggleBookmark: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    showTiviMateAction: Boolean = false,
+    onOpenInTiviMate: ((String) -> Unit)? = null
 ) {
     val adaptive = LocalAdaptiveLayout.current
     val program = recommended.program
@@ -807,6 +810,18 @@ fun ProgramDetailOverlay(
                         text = if (recommended.isBookmarked) "Remove from Watchlist" else "Add to Watchlist",
                         fontWeight = FontWeight.Bold
                     )
+                }
+
+                if (showTiviMateAction && onOpenInTiviMate != null) {
+                    UniversalOutlinedButton(onClick = { onOpenInTiviMate(program.channelName) }) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open TiviMate")
+                    }
                 }
 
                 UniversalOutlinedButton(onClick = onClose) {

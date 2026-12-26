@@ -153,6 +153,22 @@ data class RecommendedProgram(
     val isBookmarked: Boolean = false
 )
 
+data class ChannelOption(
+    val channelKey: String,
+    val displayName: String,
+    val iconUrl: String? = null,
+    val language: String = "Unknown",
+    val country: String = "International",
+    val upcomingCount: Int = 0,
+    val mergedVariants: Int = 1,
+    val currentProgramTitle: String? = null
+)
+
+data class ChannelTimeline(
+    val channel: ChannelOption,
+    val programs: List<RecommendedProgram>
+)
+
 enum class LocalTimeFilter(val label: String, val subtitle: String) {
     ALL_TODAY("All Today", "Full schedule for today"),
     ON_NOW("On Now", "Currently broadcasting"),

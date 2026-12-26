@@ -1,5 +1,7 @@
 package com.epgtoday.tv.domain
 
+import com.epgtoday.tv.model.ChannelOption
+import com.epgtoday.tv.model.ChannelTimeline
 import com.epgtoday.tv.model.LocalTimeFilter
 import com.epgtoday.tv.model.ProgramAiring
 import com.epgtoday.tv.model.ProgramFilterState
@@ -247,11 +249,12 @@ class RecommendationEngine {
     private fun mergeProgramGroup(group: List<TvProgram>, now: Instant): TvProgram {
         if (group.size == 1) return group[0]
 
-        // Collect and deduplicate all airings across channels & broadcast times
+        // Collect and deduplicate all airings across channels (merging HD/FHD/4K channel duplicates)
         val airingBySlot = LinkedHashMap<String, ProgramAiring>(group.size)
         for (p in group) {
             for (airing in p.allAirings) {
-                val slotKey = "${airing.channelName.trim().lowercase()}_${airing.startTime.epochSecond}_${airing.endTime.epochSecond}"
+                val channelKey = normalizeChannelKey(airing.channelName)
+                val slotKey = "${channelKey}_${airing.startTime.epochSecond}_${airing.endTime.epochSecond}"
                 airingBySlot.putIfAbsent(slotKey, airing)
             }
         }
@@ -660,11 +663,298 @@ class RecommendationEngine {
         )
     }
 
+    /**
+     * Extracts a deduplicated list of channels from [allPrograms], merging duplicate channel feeds
+     * (such as HD / FHD / UHD / 4K / SD / HEVC / VIP / RAW variants or overlapping EPG sources)
+     * under a single canonical [ChannelOption] sorted alphabetically.
+     */
+    fun extractDeduplicatedChannels(
+        allPrograms: List<TvProgram>,
+        now: Instant = Instant.now()
+    ): List<ChannelOption> {
+        if (allPrograms.isEmpty()) return emptyList()
+
+        val upcoming = allPrograms.filter { !it.hasEndedAt(now) }
+        val sourceList = upcoming.ifEmpty { allPrograms }
+
+        class ChannelAccumulator(val channelKey: String) {
+            val rawNames = HashMap<String, Int>(4)
+            val rawIdentities = HashSet<String>(4)
+            val uniqueSlotKeys = HashSet<String>(16)
+            var iconUrl: String? = null
+            var language: String = "Unknown"
+            var country: String = "International"
+            var currentProgramTitle: String? = null
+        }
+
+        val keyCache = HashMap<String, String>(256)
+        val buckets = LinkedHashMap<String, ChannelAccumulator>(256)
+
+        for (p in sourceList) {
+            val rawName = p.channelName.trim()
+            if (rawName.isBlank()) continue
+            val key = keyCache.getOrPut(rawName) { normalizeChannelKey(rawName) }
+            if (key.isBlank()) continue
+
+            val acc = buckets.getOrPut(key) { ChannelAccumulator(key) }
+            acc.rawNames[rawName] = (acc.rawNames[rawName] ?: 0) + 1
+            acc.rawIdentities.add("${p.channelId.trim().lowercase()}|${rawName.lowercase()}")
+
+            // Count distinct broadcast slots (10-minute bucket + title) so duplicate feeds don't inflate counts
+            val slotBucket = p.startTime.epochSecond / 600L
+            acc.uniqueSlotKeys.add("${slotBucket}_${normalizedTitleGroupKey(p)}")
+
+            if (acc.iconUrl == null && !p.channelIconUrl.isNullOrBlank()) {
+                acc.iconUrl = p.channelIconUrl
+            }
+            if (acc.language == "Unknown" && p.language.isNotBlank() && p.language != "Unknown") {
+                acc.language = p.language
+            }
+            if (acc.country == "International" && p.country.isNotBlank() && p.country != "International") {
+                acc.country = p.country
+            }
+            if (acc.currentProgramTitle == null && p.isAiringAt(now)) {
+                acc.currentProgramTitle = p.title
+            }
+        }
+
+        return buckets.values
+            .map { acc ->
+                val canonicalName = chooseCanonicalChannelName(acc.rawNames)
+                ChannelOption(
+                    channelKey = acc.channelKey,
+                    displayName = canonicalName,
+                    iconUrl = acc.iconUrl,
+                    language = acc.language,
+                    country = acc.country,
+                    upcomingCount = acc.uniqueSlotKeys.size,
+                    mergedVariants = acc.rawIdentities.size.coerceAtLeast(1),
+                    currentProgramTitle = acc.currentProgramTitle
+                )
+            }
+            .sortedBy { it.displayName.lowercase() }
+    }
+
+    /**
+     * Builds deduplicated chronological timelines of live and upcoming shows for each selected
+     * deduplicated channel key in [selectedChannelKeys].
+     */
+    fun buildChannelTimelines(
+        allPrograms: List<TvProgram>,
+        selectedChannelKeys: Set<String>,
+        availableChannels: List<ChannelOption>? = null,
+        bookmarkedIds: Set<String> = emptySet(),
+        preferredGenres: Set<String> = emptySet(),
+        now: Instant = Instant.now(),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        maxShowsPerChannel: Int = 24
+    ): List<ChannelTimeline> {
+        if (selectedChannelKeys.isEmpty() || allPrograms.isEmpty()) return emptyList()
+
+        val resolvedChannels = availableChannels ?: extractDeduplicatedChannels(allPrograms, now)
+        val channelByKey = resolvedChannels.associateBy { it.channelKey }
+        val keyCache = HashMap<String, String>(256)
+        val rawBySelectedKey = LinkedHashMap<String, MutableList<TvProgram>>(selectedChannelKeys.size)
+
+        for (p in allPrograms) {
+            if (p.hasEndedAt(now)) continue
+            val rawName = p.channelName.trim()
+            if (rawName.isBlank()) continue
+            val key = keyCache.getOrPut(rawName) { normalizeChannelKey(rawName) }
+            if (key in selectedChannelKeys) {
+                rawBySelectedKey.getOrPut(key) { ArrayList(16) }.add(p)
+            }
+        }
+
+        val preferredGenresLower = if (preferredGenres.isEmpty()) {
+            emptySet()
+        } else {
+            preferredGenres.map { it.lowercase() }.toHashSet()
+        }
+
+        val timelines = ArrayList<ChannelTimeline>(rawBySelectedKey.size)
+        for ((key, rawShows) in rawBySelectedKey) {
+            val channelOption = channelByKey[key] ?: ChannelOption(
+                channelKey = key,
+                displayName = cleanChannelDisplayName(rawShows.first().channelName),
+                iconUrl = rawShows.firstNotNullOfOrNull { it.channelIconUrl },
+                upcomingCount = rawShows.size
+            )
+            val dedupedShows = deduplicateTimelineShows(
+                rawShows = rawShows,
+                canonicalChannelName = channelOption.displayName,
+                now = now
+            ).take(maxShowsPerChannel)
+
+            val scoredTimeline = dedupedShows.map { show ->
+                scoreProgramInternal(
+                    program = show,
+                    now = now,
+                    zoneId = zoneId,
+                    bookmarkedIds = bookmarkedIds,
+                    preferredGenresLower = preferredGenresLower
+                )
+            }
+
+            if (scoredTimeline.isNotEmpty()) {
+                timelines.add(
+                    ChannelTimeline(
+                        channel = channelOption.copy(
+                            upcomingCount = dedupedShows.size,
+                            currentProgramTitle = dedupedShows.firstOrNull { it.isAiringAt(now) }?.title
+                                ?: channelOption.currentProgramTitle
+                        ),
+                        programs = scoredTimeline
+                    )
+                )
+            }
+        }
+
+        return timelines.sortedBy { it.channel.displayName.lowercase() }
+    }
+
+    /**
+     * Deduplicates overlapping or repeated broadcasts coming from duplicate channel variants
+     * (e.g., HBO HD and HBO FHD) on a single channel's timeline, preserving chronological order
+     * and keeping the richest metadata for each broadcast slot.
+     */
+    private fun deduplicateTimelineShows(
+        rawShows: List<TvProgram>,
+        canonicalChannelName: String,
+        now: Instant
+    ): List<TvProgram> {
+        if (rawShows.isEmpty()) return emptyList()
+
+        val sorted = rawShows.sortedWith(
+            compareBy<TvProgram> { it.startTime }
+                .thenByDescending { programMetadataRichness(it) }
+                .thenBy { it.endTime }
+        )
+
+        val clusters = ArrayList<MutableList<TvProgram>>(sorted.size)
+        val clusterTitleKeys = ArrayList<String>(sorted.size)
+
+        for (show in sorted) {
+            val showTitleKey = normalizedTitleGroupKey(show)
+            var matchedIndex = -1
+
+            // Check recent clusters (since sorted by startTime, duplicates are adjacent or very close)
+            for (i in clusters.indices.reversed()) {
+                val anchor = clusters[i][0]
+                val startDiffSec = abs(show.startTime.epochSecond - anchor.startTime.epochSecond)
+                if (startDiffSec > 600L) break
+
+                val endDiffSec = abs(show.endTime.epochSecond - anchor.endTime.epochSecond)
+                val sameTitleNearStart = showTitleKey == clusterTitleKeys[i] && startDiffSec <= 600L
+                val sameExactSlot = startDiffSec <= 120L && endDiffSec <= 120L
+
+                if (sameTitleNearStart || sameExactSlot) {
+                    matchedIndex = i
+                    break
+                }
+            }
+
+            if (matchedIndex >= 0) {
+                clusters[matchedIndex].add(show)
+            } else {
+                clusters.add(mutableListOf(show))
+                clusterTitleKeys.add(showTitleKey)
+            }
+        }
+
+        return clusters.map { cluster ->
+            val merged = if (cluster.size == 1) cluster[0] else mergeProgramGroup(cluster, now)
+            // Keep single clean channel slot representation for this channel timeline entry
+            val cleanAiring = ProgramAiring(
+                programId = merged.id,
+                channelId = merged.channelId,
+                channelName = canonicalChannelName,
+                channelIconUrl = merged.channelIconUrl,
+                startTime = merged.startTime,
+                endTime = merged.endTime
+            )
+            merged.copy(
+                channelName = canonicalChannelName,
+                airings = listOf(cleanAiring)
+            )
+        }.sortedBy { it.startTime }
+    }
+
     companion object {
         private val REGEX_LEADING_NOISE = Regex("(?i)^(?:NEW|LIVE|PREMIERE|REPEAT|ENCORE|MOVIE|FILM)\\s*[:\\-]\\s*")
         private val REGEX_TAG_NOISE = Regex("(?i)\\s*(\\[[^\\]]*]|\\((?:HD|SD|4K|UHD|R|Repeat|Live|New|Premiere|CC|Sub|Dub|19\\d{2}|20\\d{2})\\))")
         private val REGEX_NON_ALNUM = Regex("[^\\p{L}\\p{Nd}]+")
         private val REGEX_COMBINING_MARKS = Regex("\\p{InCombiningDiacriticalMarks}+")
+
+        private val REGEX_CHANNEL_BRACKET_TAG = Regex(
+            "(?i)\\s*(?:\\[(?:HD|FHD|UHD|4K|8K|SD|HQ|HEVC|H\\.?265|H\\.?264|1080P|720P|50FPS|60FPS|RAW|VIP|BACKUP|BK|ALT|LOW|HIGH|STREAM|FEED|MULTI|SUB|DUB)[^\\]]*]|\\((?:HD|FHD|UHD|4K|8K|SD|HQ|HEVC|H\\.?265|H\\.?264|1080P|720P|50FPS|60FPS|RAW|VIP|BACKUP|BK|ALT|LOW|HIGH|STREAM|FEED)\\))"
+        )
+        private val REGEX_CHANNEL_QUALITY_WORD = Regex(
+            "(?i)(?:^|[\\s|:/\\-•]+)(?:UHD|FHD|HD|SD|HQ|4K|8K|HEVC|H\\.?265|H\\.?264|1080P|720P|50FPS|60FPS|RAW|VIP|BACKUP)(?=$|[\\s|:/\\-•]+)"
+        )
+        private val REGEX_CHANNEL_TRAILING_SEPS = Regex("[\\s|:/\\-•]+$")
+        private val REGEX_CHANNEL_LEADING_SEPS = Regex("^[\\s|:/\\-•]+")
+        private val REGEX_CHANNEL_MULTI_SPACE = Regex("\\s{2,}")
+        private val REGEX_CHANNEL_NON_ALNUM_KEEP_PLUS = Regex("[^\\p{L}\\p{Nd}+]+")
+
+        /**
+         * Strips stream/quality clutter (HD, FHD, UHD, 4K, SD, HEVC, RAW, VIP, [HD], (SD), etc.)
+         * to produce a clean human-readable canonical channel name while keeping timeshifts like "+1".
+         */
+        fun cleanChannelDisplayName(name: String): String {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty()) return ""
+            var cleaned = trimmed
+                .replace(REGEX_CHANNEL_BRACKET_TAG, " ")
+                .replace(REGEX_CHANNEL_QUALITY_WORD, " ")
+                .replace(REGEX_CHANNEL_LEADING_SEPS, "")
+                .replace(REGEX_CHANNEL_TRAILING_SEPS, "")
+                .replace(REGEX_CHANNEL_MULTI_SPACE, " ")
+                .trim()
+            // Second pass in case two quality tags were adjacent (e.g. "HBO FHD HEVC")
+            cleaned = cleaned
+                .replace(REGEX_CHANNEL_QUALITY_WORD, " ")
+                .replace(REGEX_CHANNEL_LEADING_SEPS, "")
+                .replace(REGEX_CHANNEL_TRAILING_SEPS, "")
+                .replace(REGEX_CHANNEL_MULTI_SPACE, " ")
+                .trim()
+            return cleaned.ifEmpty { trimmed }
+        }
+
+        /**
+         * Produces a stable deduplication key for a channel name so variants such as
+         * "HBO", "HBO HD", "HBO [FHD]", and "HBO 4K" collapse into the same key ("hbo"),
+         * while distinct channels like "HBO 2" or "HBO +1" remain separate.
+         */
+        fun normalizeChannelKey(name: String): String {
+            val clean = cleanChannelDisplayName(name)
+            val decomposed = Normalizer.normalize(clean, Normalizer.Form.NFD)
+                .replace(REGEX_COMBINING_MARKS, "")
+            val normalized = decomposed.lowercase()
+                .replace("&", " and ")
+                .replace(REGEX_CHANNEL_NON_ALNUM_KEEP_PLUS, " ")
+                .trim()
+            return normalized.ifEmpty { name.trim().lowercase() }
+        }
+
+        private fun chooseCanonicalChannelName(rawNames: Map<String, Int>): String {
+            // Prefer the most frequent cleaned name (tie-break by shortest clean name, then alphabetical)
+            val cleanCounts = LinkedHashMap<String, Int>(rawNames.size)
+            for ((raw, count) in rawNames) {
+                val cleaned = cleanChannelDisplayName(raw)
+                if (cleaned.isNotBlank()) {
+                    cleanCounts[cleaned] = (cleanCounts[cleaned] ?: 0) + count
+                }
+            }
+            return cleanCounts.entries
+                .sortedWith(
+                    compareByDescending<Map.Entry<String, Int>> { it.value }
+                        .thenBy { it.key.length }
+                        .thenBy { it.key.lowercase() }
+                )
+                .firstOrNull()?.key
+                ?: rawNames.keys.firstOrNull().orEmpty()
+        }
 
         internal fun normalizedTitleGroupKey(program: TvProgram): String {
             val cleaned = program.title.trim()
