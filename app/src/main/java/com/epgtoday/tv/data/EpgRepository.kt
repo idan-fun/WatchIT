@@ -5,18 +5,24 @@ import com.epgtoday.tv.model.EpgSource
 import com.epgtoday.tv.model.TvProgram
 import com.epgtoday.tv.parser.SampleEpgGenerator
 import com.epgtoday.tv.parser.XmltvParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class MultiSourceSyncResult(
@@ -28,6 +34,12 @@ data class MultiSourceSyncResult(
 /**
  * Fetches and parses one or more XMLTV EPG URLs concurrently, reporting per-source status
  * and deduplicating overlapping programs across multiple feeds.
+ *
+ * Hardened for shortener/redirect EPG providers (such as WooCommerce/myepg.top links):
+ * - Preserves cookies across redirect hops via an in-memory [CookieJar].
+ * - Uses a browser-compatible User-Agent with automatic IPTV-player UA fallback on HTTP 403/406.
+ * - Passes a streaming today-anchored time window into [XmltvParser] so huge multi-day EPG feeds
+ *   parse quickly without exhausting mobile/TV heap memory.
  */
 class EpgRepository(
     private val parser: XmltvParser = XmltvParser(),
@@ -40,13 +52,17 @@ class EpgRepository(
         now: Instant = Instant.now(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): MultiSourceSyncResult = withContext(ioDispatcher) {
+        val localToday = now.atZone(zoneId).toLocalDate()
+        val windowStart = localToday.atStartOfDay(zoneId).minusHours(12).toInstant()
+        val windowEnd = localToday.plusDays(1).atStartOfDay(zoneId).plusHours(12).toInstant()
+
         val syncResults = coroutineScope {
             sources.map { source ->
                 async {
                     if (!source.enabled) {
                         source to null
                     } else {
-                        fetchSingleSource(source, now, zoneId)
+                        fetchSingleSource(source, now, zoneId, windowStart, windowEnd)
                     }
                 }
             }.awaitAll()
@@ -73,25 +89,28 @@ class EpgRepository(
     private fun fetchSingleSource(
         source: EpgSource,
         now: Instant,
-        zoneId: ZoneId
+        zoneId: ZoneId,
+        windowStart: Instant,
+        windowEnd: Instant
     ): Pair<EpgSource, EpgParseResult?> {
         return try {
             val result = if (source.isBuiltInSample || source.url == PreferencesStore.BUILTIN_SAMPLE_URL) {
                 val xml = SampleEpgGenerator.generateXmltvForToday(now = now, zoneId = zoneId)
-                parser.parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)), source.id)
+                parser.parse(
+                    inputStream = ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)),
+                    sourceId = source.id,
+                    keepWindowStart = windowStart,
+                    keepWindowEnd = windowEnd
+                )
             } else {
-                val request = Request.Builder()
-                    .url(source.url.trim())
-                    .header("User-Agent", "WatchIT/1.0 (AndroidTV; Mobile; XMLTV)")
-                    .header("Accept", "application/xml, text/xml, application/gzip, */*")
-                    .build()
-
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException("HTTP ${response.code} ${response.message}")
-                    }
+                executeWithUaFallback(source.url.trim()) { response ->
                     val body = response.body ?: throw IOException("Empty response body")
-                    parser.parse(body.byteStream(), source.id)
+                    parser.parse(
+                        inputStream = body.byteStream(),
+                        sourceId = source.id,
+                        keepWindowStart = windowStart,
+                        keepWindowEnd = windowEnd
+                    )
                 }
             }
 
@@ -101,27 +120,81 @@ class EpgRepository(
                 programCount = result.programs.size,
                 lastError = null
             ) to result
-        } catch (e: Exception) {
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Throwable) {
+            val friendly = when (e) {
+                is OutOfMemoryError -> "EPG file is too large for available device memory"
+                else -> e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+            }
             source.copy(
                 lastSyncedEpochMillis = now.toEpochMilli(),
-                lastError = e.message ?: e::class.java.simpleName
+                lastError = friendly
             ) to null
         }
     }
 
+    private fun <T> executeWithUaFallback(url: String, handler: (Response) -> T): T {
+        var lastError: IOException? = null
+        for ((index, ua) in USER_AGENTS.withIndex()) {
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", ua)
+                .header("Accept", "application/xml, text/xml, application/gzip, application/octet-stream, */*")
+                .header("Accept-Language", "en-US,en;q=0.9")
+                .build()
+
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    return handler(response)
+                }
+                val code = response.code
+                val msg = "HTTP $code ${response.message}".trim()
+                lastError = IOException(msg)
+                // Retry with alternate User-Agent only on WAF/UA-blocked statuses
+                val shouldRetry = (code == 403 || code == 406 || code == 429) && index < USER_AGENTS.lastIndex
+                if (!shouldRetry) {
+                    throw lastError!!
+                }
+            }
+        }
+        throw lastError ?: IOException("Failed to fetch EPG URL")
+    }
+
+    private class InMemoryCookieJar : CookieJar {
+        private val store = ConcurrentHashMap<String, List<Cookie>>()
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (cookies.isEmpty()) return
+            val existing = store[url.host].orEmpty().associateBy { "${it.name}:${it.path}" }.toMutableMap()
+            for (cookie in cookies) {
+                existing["${cookie.name}:${cookie.path}"] = cookie
+            }
+            store[url.host] = existing.values.toList()
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            val nowMillis = System.currentTimeMillis()
+            val all = store.values.flatten()
+            return all.filter { it.expiresAt >= nowMillis && it.matches(url) }
+        }
+    }
+
     companion object {
+        private val USER_AGENTS = listOf(
+            "Mozilla/5.0 (Linux; Android 14; Google TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+            "TiviMate/4.7.0 (Android)"
+        )
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .cookieJar(InMemoryCookieJar())
             .build()
 
-        /**
-         * Deduplicates overlapping broadcasts from multiple EPG links.
-         * When two feeds describe the same broadcast, keeps the richer metadata entry
-         * (higher metadata richness score: rating, description, poster, genres, credits).
-         */
         fun deduplicatePrograms(programs: List<TvProgram>): List<TvProgram> {
             val byKey = LinkedHashMap<String, TvProgram>(programs.size)
             for (program in programs) {

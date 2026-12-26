@@ -3,12 +3,16 @@ package com.epgtoday.tv.parser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.zip.GZIPOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class XmltvParserTest {
 
@@ -61,8 +65,8 @@ class XmltvParserTest {
         assertEquals("Planet Deep", bbcShow.title)
         assertEquals("BBC One", bbcShow.channelName)
         assertEquals("English", bbcShow.language)
-        assertEquals("United Kingdom", bbcShow.country) // inferred from BBC1.uk
-        assertEquals(9.0, bbcShow.rating!!, 0.01) // 4.5/5 normalized to 9.0/10
+        assertEquals("United Kingdom", bbcShow.country)
+        assertEquals(9.0, bbcShow.rating!!, 0.01)
         assertEquals("PG", bbcShow.parentalRating)
         assertTrue(bbcShow.isPremiere)
         assertEquals(listOf("Documentary", "Sci-Fi"), bbcShow.genres)
@@ -75,19 +79,119 @@ class XmltvParserTest {
         assertEquals("Israel", kanShow.country)
         assertEquals(9.2, kanShow.rating!!, 0.01)
         assertTrue(kanShow.isNew)
-        assertEquals(Instant.parse("2026-12-26T18:00:00Z"), kanShow.startTime) // 20:00 +02:00 == 18:00Z
+        assertEquals(Instant.parse("2026-12-26T18:00:00Z"), kanShow.startTime)
     }
 
     @Test
-    fun `transparently decompresses GZIP XMLTV streams`() {
+    fun `transparently decompresses GZIP and double-GZIP XMLTV streams`() {
+        val once = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(sampleXml.toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+
+        val result1 = parser.parse(ByteArrayInputStream(once), "gz-src")
+        assertEquals(2, result1.programs.size)
+
+        val twice = ByteArrayOutputStream().apply {
+            GZIPOutputStream(this).use { it.write(once) }
+        }.toByteArray()
+
+        val result2 = parser.parse(ByteArrayInputStream(twice), "gz2-src")
+        assertEquals(2, result2.programs.size)
+        assertEquals("Planet Deep", result2.programs[0].title)
+    }
+
+    @Test
+    fun `transparently extracts XMLTV from ZIP archive`() {
         val baos = ByteArrayOutputStream()
-        GZIPOutputStream(baos).use { gz ->
-            gz.write(sampleXml.toByteArray(Charsets.UTF_8))
+        ZipOutputStream(baos).use { zos ->
+            zos.putNextEntry(ZipEntry("guide.xml"))
+            zos.write(sampleXml.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
         }
 
-        val result = parser.parse(ByteArrayInputStream(baos.toByteArray()), "gz-src")
+        val result = parser.parse(ByteArrayInputStream(baos.toByteArray()), "zip-src")
         assertEquals(2, result.programs.size)
         assertEquals("Planet Deep", result.programs[0].title)
+    }
+
+    @Test
+    fun `sanitizes UTF-8 BOM, leading whitespace, bare ampersands, HTML entities, and control chars`() {
+        val dirtyXml = "\uFEFF\n\r  " + """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="US1.us"><display-name>A & B Network</display-name></channel>
+              <programme start="20261226200000 +0000" stop="20261226210000 +0000" channel="US1.us">
+                <title lang="en">Law & Order: Special&nbsp;Edition &mdash; קופה ראשית</title>
+                <desc lang="en">R&B showcase${'\u000B'}with${'\u0000'}guests &rsquo;live&rsquo; &amp; uncut.</desc>
+                <category>Action & Adventure</category>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val result = parser.parse(ByteArrayInputStream(dirtyXml.toByteArray(Charsets.UTF_8)), "dirty")
+        assertEquals(1, result.programs.size)
+        val prog = result.programs[0]
+        assertEquals("A & B Network", prog.channelName)
+        assertEquals("Law & Order: Special Edition — קופה ראשית", prog.title)
+        assertTrue(prog.description!!.contains("R&B showcase"))
+        assertTrue(prog.description!!.contains("'live' & uncut."))
+        assertEquals(listOf("Action"), prog.genres)
+    }
+
+    @Test
+    fun `detects HTML error pages clearly instead of cryptic SAX failure`() {
+        val html = "<!DOCTYPE html><html><head><title>403 Forbidden</title></head><body>Blocked</body></html>"
+        try {
+            parser.parse(ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)), "html")
+            fail("Expected IOException for HTML response")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("HTML", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun `recovers already parsed programs when XMLTV stream is truncated late in file`() {
+        val truncated = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="BBC1.uk"><display-name>BBC One</display-name></channel>
+              <programme start="20261226180000 +0000" stop="20261226190000 +0000" channel="BBC1.uk">
+                <title lang="en">Recovered Show</title>
+              </programme>
+              <programme start="20261226190000 +0000" stop="20261226200000 +0000" channel="BBC1.uk">
+                <title lang="en">Cut off mid-stream...
+        """.trimIndent()
+
+        val result = parser.parse(ByteArrayInputStream(truncated.toByteArray(Charsets.UTF_8)), "trunc")
+        assertEquals(1, result.programs.size)
+        assertEquals("Recovered Show", result.programs[0].title)
+    }
+
+    @Test
+    fun `prunes out-of-window programmes during streaming parse`() {
+        val multiDayXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="CH1.us"><display-name>Channel 1</display-name></channel>
+              <programme start="20261220100000 +0000" stop="20261220110000 +0000" channel="CH1.us">
+                <title>Old Show</title>
+              </programme>
+              <programme start="20261226180000 +0000" stop="20261226190000 +0000" channel="CH1.us">
+                <title>Today Show</title>
+              </programme>
+              <programme start="20261230180000 +0000" stop="20261230190000 +0000" channel="CH1.us">
+                <title>Future Show</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val result = parser.parse(
+            inputStream = ByteArrayInputStream(multiDayXml.toByteArray(Charsets.UTF_8)),
+            sourceId = "windowed",
+            keepWindowStart = Instant.parse("2026-12-26T00:00:00Z"),
+            keepWindowEnd = Instant.parse("2026-12-27T00:00:00Z")
+        )
+        assertEquals(listOf("Today Show"), result.programs.map { it.title })
     }
 
     @Test
@@ -101,7 +205,7 @@ class XmltvParserTest {
     }
 
     @Test
-    fun `parses timestamps with offsets, Z suffix, and UTC fallback`() {
+    fun `parses timestamps with offsets, Z suffix, ISO-8601, and UTC fallback`() {
         assertEquals(
             Instant.parse("2026-12-26T18:30:00Z"),
             XmltvParser.parseXmltvTimestamp("20261226203000 +0200")
@@ -113,6 +217,10 @@ class XmltvParserTest {
         assertEquals(
             Instant.parse("2026-12-26T18:30:00Z"),
             XmltvParser.parseXmltvTimestamp("20261226183000")
+        )
+        assertEquals(
+            Instant.parse("2026-12-26T18:30:00Z"),
+            XmltvParser.parseXmltvTimestamp("2026-12-26T20:30:00+02:00")
         )
     }
 

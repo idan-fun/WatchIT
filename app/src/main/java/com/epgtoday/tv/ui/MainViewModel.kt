@@ -67,6 +67,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var cachedRawPrograms: List<TvProgram> = emptyList()
     private var bookmarkedIds: Set<String> = emptySet()
     private var preferredGenres: Set<String> = emptySet()
+    private var recomputeJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -292,34 +293,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun recomputeRecommendations() {
+        recomputeJob?.cancel()
+        val programsSnapshot = cachedRawPrograms
+        val bookmarksSnapshot = bookmarkedIds
+        val genresSnapshot = preferredGenres
         val state = _uiState.value
-        val bundle = engine.buildTodayBundle(
-            allPrograms = cachedRawPrograms,
-            filterState = state.filterState,
-            bookmarkedIds = bookmarkedIds,
-            preferredGenres = preferredGenres,
-            now = state.now,
-            zoneId = state.localZoneId
-        )
 
-        val todayUnfiltered = engine.filterProgramsForToday(cachedRawPrograms, state.now, state.localZoneId)
-        val bookmarked = todayUnfiltered
-            .filter { it.id in bookmarkedIds }
-            .map { engine.scoreProgram(it, state.now, state.localZoneId, bookmarkedIds, preferredGenres) }
-            .sortedBy { it.program.startTime }
-
-        val updatedSelected = state.selectedProgram?.let { current ->
-            bundle.filteredAndSorted.firstOrNull { it.program.id == current.program.id }
-                ?: bookmarked.firstOrNull { it.program.id == current.program.id }
-                ?: current.copy(isBookmarked = current.program.id in bookmarkedIds)
-        }
-
-        _uiState.update {
-            it.copy(
-                bundle = bundle,
-                bookmarkedPrograms = bookmarked,
-                selectedProgram = updatedSelected
+        recomputeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            val bundle = engine.buildTodayBundle(
+                allPrograms = programsSnapshot,
+                filterState = state.filterState,
+                bookmarkedIds = bookmarksSnapshot,
+                preferredGenres = genresSnapshot,
+                now = state.now,
+                zoneId = state.localZoneId
             )
+
+            val todayUnfiltered = engine.filterProgramsForToday(programsSnapshot, state.now, state.localZoneId)
+            val bookmarked = todayUnfiltered
+                .filter { it.id in bookmarksSnapshot }
+                .map { engine.scoreProgram(it, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot) }
+                .sortedBy { it.program.startTime }
+
+            val updatedSelected = state.selectedProgram?.let { current ->
+                bundle.filteredAndSorted.firstOrNull { it.program.id == current.program.id }
+                    ?: bookmarked.firstOrNull { it.program.id == current.program.id }
+                    ?: current.copy(isBookmarked = current.program.id in bookmarksSnapshot)
+            }
+
+            _uiState.update {
+                it.copy(
+                    bundle = bundle,
+                    bookmarkedPrograms = bookmarked,
+                    selectedProgram = updatedSelected
+                )
+            }
         }
     }
 }
