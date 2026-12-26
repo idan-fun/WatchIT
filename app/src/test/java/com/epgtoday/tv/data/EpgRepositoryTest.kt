@@ -145,4 +145,43 @@ class EpgRepositoryTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun `formats DNS, timeout, SSL, and malformed URL errors with actionable hints`() {
+        val dnsMsg = EpgRepository.formatSyncError(
+            java.net.UnknownHostException("Unable to resolve host \"bad.example.invalid\""),
+            "https://bad.example.invalid/feed.xml.gz"
+        )
+        assertEquals(
+            "Domain not found (bad.example.invalid) — check the URL for typos or your DNS/internet connection",
+            dnsMsg
+        )
+
+        val timeoutMsg = EpgRepository.formatSyncError(
+            java.net.SocketTimeoutException("timeout"),
+            "https://example.com/feed.xml"
+        )
+        assertEquals(
+            "Connection timed out — server took too long to respond. Tap Retry to try again.",
+            timeoutMsg
+        )
+
+        val sslMsg = EpgRepository.formatSyncError(
+            javax.net.ssl.SSLHandshakeException("handshake failed"),
+            "https://example.com/feed.xml"
+        )
+        assertEquals(
+            "Secure connection (SSL/TLS) failed — check the URL or device clock.",
+            sslMsg
+        )
+
+        val invalidUrlMsg = EpgRepository.formatSyncError(
+            IllegalArgumentException("Expected URL scheme 'http' or 'https'"),
+            "not a url"
+        )
+        assertEquals(
+            "Invalid URL format — tap Edit to check for typos or spaces.",
+            invalidUrlMsg
+        )
+    }
 }

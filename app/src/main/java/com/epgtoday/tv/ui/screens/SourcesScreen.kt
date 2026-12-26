@@ -22,7 +22,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -86,6 +89,8 @@ private val QUICK_PRESETS = listOf(
 fun SourcesScreen(
     state: MainUiState,
     onAddSource: (name: String, url: String) -> Unit,
+    onUpdateSource: (sourceId: String, name: String, url: String) -> Unit,
+    onRetrySource: (String) -> Unit,
     onToggleSource: (String) -> Unit,
     onRemoveSource: (String) -> Unit,
     onRefreshAll: () -> Unit
@@ -310,6 +315,9 @@ fun SourcesScreen(
                 source = source,
                 zoneId = state.localZoneId,
                 compact = adaptive.isCompactPhone,
+                isSyncing = state.isSyncing,
+                onSaveEdit = { newName, newUrl -> onUpdateSource(source.id, newName, newUrl) },
+                onRetry = { onRetrySource(source.id) },
                 onToggle = { onToggleSource(source.id) },
                 onRemove = { onRemoveSource(source.id) }
             )
@@ -325,9 +333,18 @@ private fun SourceRowCard(
     source: EpgSource,
     zoneId: ZoneId,
     compact: Boolean,
+    isSyncing: Boolean,
+    onSaveEdit: (name: String, url: String) -> Unit,
+    onRetry: () -> Unit,
     onToggle: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
+    var isEditing by remember(source.id) { mutableStateOf(false) }
+    var editName by remember(source.id, source.name) { mutableStateOf(source.name) }
+    var editUrl by remember(source.id, source.url) { mutableStateOf(source.url) }
+    var editError by remember(source.id) { mutableStateOf<String?>(null) }
+
     val statusLine = when {
         source.lastError != null -> "Error: ${source.lastError}"
         source.lastSyncedEpochMillis != null -> {
@@ -337,88 +354,171 @@ private fun SourceRowCard(
         else -> "Pending sync"
     }
 
-    if (compact) {
+    fun submitEdit() {
+        val trimmedUrl = editUrl.trim()
+        if (trimmedUrl.isBlank()) {
+            editError = "Please enter an XMLTV EPG URL (e.g. https://.../guide.xml.gz)"
+            return
+        }
+        editError = null
+        isEditing = false
+        focusManager.clearFocus()
+        onSaveEdit(editName, trimmedUrl)
+    }
+
+    if (isEditing) {
+        val textFieldColors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = TvPalette.TextPrimary,
+            unfocusedTextColor = TvPalette.TextPrimary,
+            focusedBorderColor = TvPalette.Accent,
+            unfocusedBorderColor = TvPalette.BorderSubtle,
+            errorBorderColor = TvPalette.DangerRed
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
                 .background(TvPalette.Surface)
-                .padding(16.dp),
+                .padding(if (compact) 16.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Edit EPG Source",
+                style = MaterialTheme.typography.titleMedium
+            )
+            OutlinedTextField(
+                value = editName,
+                onValueChange = { editName = it },
+                singleLine = true,
+                label = { Text("Feed Label (optional)", color = TvPalette.TextMuted) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = editUrl,
+                onValueChange = {
+                    editUrl = it
+                    if (editError != null) editError = null
+                },
+                singleLine = true,
+                isError = editError != null,
+                label = { Text("XMLTV EPG URL", color = TvPalette.TextMuted) },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submitEdit() }),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth()
+            )
+            editError?.let { err ->
+                Text(text = err, color = TvPalette.DangerRed, fontSize = 12.sp)
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                UniversalPrimaryButton(
+                    onClick = ::submitEdit,
+                    enabled = !isSyncing
+                ) {
+                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Save & Sync", fontWeight = FontWeight.Bold)
+                }
+                UniversalOutlinedButton(
+                    onClick = {
+                        editName = source.name
+                        editUrl = source.url
+                        editError = null
+                        isEditing = false
+                        focusManager.clearFocus()
+                    }
+                ) {
+                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Cancel")
+                }
+            }
+        }
+        return
+    }
+
+    @Composable
+    fun ActionButtons() {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(text = source.name, style = MaterialTheme.typography.titleMedium)
-                SourceStatusBadge(source)
-            }
-            Text(text = source.url, color = TvPalette.Accent, fontSize = 12.sp)
-            Text(
-                text = statusLine,
-                color = if (source.lastError != null) TvPalette.DangerRed else TvPalette.TextMuted,
-                fontSize = 12.sp
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                UniversalOutlinedButton(onClick = onToggle) {
-                    Text(if (source.enabled) "Disable" else "Enable")
-                }
-                UniversalOutlinedButton(onClick = onRemove) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Remove")
+            if (source.enabled) {
+                if (source.lastError != null) {
+                    UniversalPrimaryButton(
+                        onClick = onRetry,
+                        enabled = !isSyncing
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isSyncing) "Syncing..." else "Retry", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    UniversalOutlinedButton(
+                        onClick = onRetry,
+                        enabled = !isSyncing
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Retry")
+                    }
                 }
             }
-        }
-    } else {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(TvPalette.Surface)
-                .padding(18.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f).padding(end = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            if (!source.isBuiltInSample) {
+                UniversalOutlinedButton(
+                    onClick = {
+                        editName = source.name
+                        editUrl = source.url
+                        editError = null
+                        isEditing = true
+                    }
                 ) {
-                    Text(
-                        text = source.name,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    SourceStatusBadge(source)
-                }
-
-                Text(
-                    text = source.url,
-                    color = TvPalette.Accent,
-                    fontSize = 12.sp
-                )
-
-                Text(
-                    text = statusLine,
-                    color = if (source.lastError != null) TvPalette.DangerRed else TvPalette.TextMuted,
-                    fontSize = 12.sp
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                UniversalOutlinedButton(onClick = onToggle) {
-                    Text(if (source.enabled) "Disable" else "Enable")
-                }
-                UniversalOutlinedButton(onClick = onRemove) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Edit, contentDescription = "Edit", modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Remove")
+                    Text("Edit")
                 }
+            }
+            UniversalOutlinedButton(onClick = onToggle) {
+                Text(if (source.enabled) "Disable" else "Enable")
+            }
+            UniversalOutlinedButton(onClick = onRemove) {
+                Icon(Icons.Default.Delete, contentDescription = "Remove", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Remove")
             }
         }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(TvPalette.Surface)
+            .padding(if (compact) 16.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(text = source.name, style = MaterialTheme.typography.titleMedium)
+            SourceStatusBadge(source)
+        }
+        Text(text = source.url, color = TvPalette.Accent, fontSize = 12.sp)
+        Text(
+            text = statusLine,
+            color = if (source.lastError != null) TvPalette.DangerRed else TvPalette.TextMuted,
+            fontSize = 12.sp
+        )
+        ActionButtons()
     }
 }
 

@@ -7,7 +7,7 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.2`, SHA-256: `b4727a911dba43d9971bbe1744cdaf84cbdc0040bd87efd6cb63f1a5522eb2e4`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.0.3`, SHA-256: `6816ca6e30f5b26be19679c45fdac5d6584dcff66c9d579f0114d094a4ef9c77`)
 
 ## Key Features
 
@@ -15,7 +15,7 @@
   - Single APK (`leanback` and `touchscreen` both optional, supports both `LEANBACK_LAUNCHER` and `LAUNCHER`).
   - Left D-pad navigation rail + 3-column 10-foot shelves on Google TV; adaptive bottom navigation bar + responsive portrait/landscape grids on phones.
 - **Multi-Source XMLTV EPG Parser**:
-  - Add, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml` and `.xml.gz` auto-detected by GZIP magic bytes) concurrently.
+  - Add, edit inline, retry, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml` and `.xml.gz` auto-detected by GZIP magic bytes) concurrently.
   - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates overlapping broadcasts keeping the richest metadata.
   - Ships with a built-in today-anchored demo feed so you can explore right away.
 - **Today's Recommendations Engine**:

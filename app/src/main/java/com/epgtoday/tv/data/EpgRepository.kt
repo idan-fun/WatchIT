@@ -15,15 +15,20 @@ import kotlinx.coroutines.withContext
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 data class MultiSourceSyncResult(
     val updatedSources: List<EpgSource>,
@@ -123,10 +128,7 @@ class EpgRepository(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Throwable) {
-            val friendly = when (e) {
-                is OutOfMemoryError -> "EPG file is too large for available device memory"
-                else -> e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
-            }
+            val friendly = formatSyncError(e, source.url)
             source.copy(
                 lastSyncedEpochMillis = now.toEpochMilli(),
                 lastError = friendly
@@ -194,6 +196,23 @@ class EpgRepository(
             .followSslRedirects(true)
             .cookieJar(InMemoryCookieJar())
             .build()
+
+        fun formatSyncError(e: Throwable, url: String = ""): String = when (e) {
+            is OutOfMemoryError -> "EPG file is too large for available device memory"
+            is UnknownHostException -> {
+                val host = url.trim().toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+                if (host != null) {
+                    "Domain not found ($host) — check the URL for typos or your DNS/internet connection"
+                } else {
+                    "Domain not found — check the URL for typos or your DNS/internet connection"
+                }
+            }
+            is SocketTimeoutException -> "Connection timed out — server took too long to respond. Tap Retry to try again."
+            is ConnectException -> "Could not connect to server — check if the host is online or reachable."
+            is SSLException -> "Secure connection (SSL/TLS) failed — check the URL or device clock."
+            is IllegalArgumentException -> "Invalid URL format — tap Edit to check for typos or spaces."
+            else -> e.message?.takeIf { it.isNotBlank() } ?: e::class.java.simpleName
+        }
 
         fun deduplicatePrograms(programs: List<TvProgram>): List<TvProgram> {
             val byKey = LinkedHashMap<String, TvProgram>(programs.size)

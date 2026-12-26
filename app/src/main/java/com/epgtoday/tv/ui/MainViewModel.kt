@@ -52,7 +52,8 @@ data class MainUiState(
     val totalChannels: Int = 0,
     val now: Instant = Instant.now(),
     val localZoneId: ZoneId = ZoneId.systemDefault(),
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    val statusBannerIsSourceError: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -207,20 +208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addEpgSource(name: String, url: String) {
-        val cleanUrl = url.trim()
-        if (cleanUrl.isBlank()) return
-        val normalizedUrl = if (cleanUrl.startsWith("http://", ignoreCase = true) ||
-            cleanUrl.startsWith("https://", ignoreCase = true) ||
-            cleanUrl.startsWith("sample://", ignoreCase = true)
-        ) {
-            cleanUrl
-        } else {
-            "https://$cleanUrl"
-        }
-
-        val cleanName = name.trim().ifBlank {
-            normalizedUrl.substringAfter("://").substringBefore('/').ifBlank { "Custom EPG Feed" }
-        }
+        val normalizedUrl = normalizeSourceUrl(url) ?: return
+        val cleanName = name.trim().ifBlank { defaultSourceName(normalizedUrl) }
 
         val newSource = EpgSource(
             id = UUID.randomUUID().toString(),
@@ -232,6 +221,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val updated = _uiState.value.sources + newSource
         saveAndSyncSources(updated, "Added EPG link: $cleanName")
+    }
+
+    fun updateEpgSource(sourceId: String, name: String, url: String) {
+        val normalizedUrl = normalizeSourceUrl(url) ?: return
+        val cleanName = name.trim().ifBlank { defaultSourceName(normalizedUrl) }
+
+        val updated = _uiState.value.sources.map { src ->
+            if (src.id == sourceId) {
+                src.copy(
+                    name = cleanName,
+                    url = normalizedUrl,
+                    enabled = true,
+                    lastError = null
+                )
+            } else {
+                src
+            }
+        }
+        saveAndSyncSources(updated, "Updated EPG link: $cleanName")
+    }
+
+    fun retryEpgSource(sourceId: String) {
+        val updated = _uiState.value.sources.map { src ->
+            if (src.id == sourceId) {
+                src.copy(enabled = true, lastError = null)
+            } else {
+                src
+            }
+        }
+        saveAndSyncSources(updated)
     }
 
     fun toggleSourceEnabled(sourceId: String) {
@@ -251,13 +270,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissBanner() {
-        _uiState.update { it.copy(statusBanner = null) }
+        _uiState.update { it.copy(statusBanner = null, statusBannerIsSourceError = false) }
     }
+
+    private fun normalizeSourceUrl(url: String): String? {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return null
+        return if (cleanUrl.startsWith("http://", ignoreCase = true) ||
+            cleanUrl.startsWith("https://", ignoreCase = true) ||
+            cleanUrl.startsWith("sample://", ignoreCase = true)
+        ) {
+            cleanUrl
+        } else {
+            "https://$cleanUrl"
+        }
+    }
+
+    private fun defaultSourceName(normalizedUrl: String): String =
+        normalizedUrl.substringAfter("://").substringBefore('/').ifBlank { "Custom EPG Feed" }
 
     private fun saveAndSyncSources(sources: List<EpgSource>, banner: String? = null) {
         viewModelScope.launch {
             preferencesStore.saveSources(sources)
-            _uiState.update { it.copy(sources = sources, statusBanner = banner) }
+            _uiState.update {
+                it.copy(
+                    sources = sources,
+                    statusBanner = banner,
+                    statusBannerIsSourceError = false
+                )
+            }
             syncAllSources(sources)
         }
     }
@@ -274,7 +315,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             val failedCount = result.updatedSources.count { it.enabled && it.lastError != null }
             val banner = when {
-                failedCount > 0 -> "$failedCount EPG source(s) had errors — check EPG Links tab for details."
+                failedCount > 0 -> "$failedCount EPG source(s) had sync errors."
                 result.programs.isEmpty() -> "No programs loaded. Enable or add an XMLTV EPG link."
                 else -> null
             }
@@ -285,7 +326,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isSyncing = false,
                     sources = result.updatedSources,
                     totalChannels = result.totalChannels,
-                    statusBanner = banner
+                    statusBanner = banner,
+                    statusBannerIsSourceError = failedCount > 0
                 )
             }
             recomputeRecommendations()

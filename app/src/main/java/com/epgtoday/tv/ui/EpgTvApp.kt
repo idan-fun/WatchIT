@@ -150,7 +150,10 @@ private fun MainContentArea(
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
-        state.statusBanner?.let { message ->
+        val showBanner = state.statusBanner != null &&
+            !(state.statusBannerIsSourceError && state.currentDestination == TvDestination.SOURCES)
+        if (showBanner) {
+            val message = state.statusBanner.orEmpty()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -167,8 +170,15 @@ private fun MainContentArea(
                         .weight(1f)
                         .padding(end = 10.dp)
                 )
-                UniversalOutlinedButton(onClick = viewModel::dismissBanner) {
-                    Text("Dismiss")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (state.statusBannerIsSourceError) {
+                        UniversalOutlinedButton(onClick = { viewModel.selectDestination(TvDestination.SOURCES) }) {
+                            Text("View EPG")
+                        }
+                    }
+                    UniversalOutlinedButton(onClick = viewModel::dismissBanner) {
+                        Text("Dismiss")
+                    }
                 }
             }
         }
@@ -218,6 +228,8 @@ private fun MainContentArea(
                     TvDestination.SOURCES -> SourcesScreen(
                         state = state,
                         onAddSource = viewModel::addEpgSource,
+                        onUpdateSource = viewModel::updateEpgSource,
+                        onRetrySource = viewModel::retryEpgSource,
                         onToggleSource = viewModel::toggleSourceEnabled,
                         onRemoveSource = viewModel::removeEpgSource,
                         onRefreshAll = viewModel::refreshAllSources
