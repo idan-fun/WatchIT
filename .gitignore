@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+keystore.properties
+*.jks
+*.keystore
+*.aab
+*.apk
+!docs/downloads/watchit-universal.apk
+build/
+app/build/
+.DS_Store
+*.log
+captures/
+.externalNativeBuild/
+.cxx/

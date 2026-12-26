@@ -1,0 +1,81 @@
+package com.epgtoday.tv.data
+
+import com.epgtoday.tv.model.EpgSource
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneId
+
+class EpgRepositoryTest {
+
+    @Test
+    fun `fetches multiple EPG links concurrently, deduplicates richer entry, and isolates failed feeds`() = runTest {
+        val server = MockWebServer()
+        val feedA = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="HBO.us"><display-name>HBO</display-name></channel>
+              <programme start="20261226200000 +0000" stop="20261226220000 +0000" channel="HBO.us">
+                <title lang="en">Orbital Horizon</title>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        val feedB = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <tv>
+              <channel id="HBO.us"><display-name>HBO Cinema</display-name></channel>
+              <programme start="20261226200000 +0000" stop="20261226220000 +0000" channel="HBO.us">
+                <title lang="en">Orbital Horizon</title>
+                <desc lang="en">Detailed sci-fi rescue mission.</desc>
+                <category>Sci-Fi</category>
+                <star-rating><value>9.4/10</value></star-rating>
+              </programme>
+            </tv>
+        """.trimIndent()
+
+        // Use a path-based Dispatcher because EpgRepository fetches multiple EPG links concurrently
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                "/a.xml" -> MockResponse().setResponseCode(200).setBody(feedA)
+                "/b.xml" -> MockResponse().setResponseCode(200).setBody(feedB)
+                else -> MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+        try {
+            val sources = listOf(
+                EpgSource(id = "a", name = "Feed A", url = server.url("/a.xml").toString()),
+                EpgSource(id = "b", name = "Feed B", url = server.url("/b.xml").toString()),
+                EpgSource(id = "c", name = "Broken Feed", url = server.url("/broken.xml").toString())
+            )
+
+            val repo = EpgRepository()
+            val result = repo.fetchAndParseSources(
+                sources = sources,
+                now = Instant.parse("2026-12-26T12:00:00Z"),
+                zoneId = ZoneId.of("UTC")
+            )
+
+            // Deduplicated to 1 program, preferring Feed B because it has rating + description + category
+            assertEquals(1, result.programs.size)
+            assertEquals(9.4, result.programs[0].rating!!, 0.01)
+            assertEquals("Detailed sci-fi rescue mission.", result.programs[0].description)
+
+            // Broken feed error is captured without breaking Feed A & Feed B
+            val brokenStatus = result.updatedSources.first { it.id == "c" }
+            assertNotNull(brokenStatus.lastError)
+            assertNull(result.updatedSources.first { it.id == "a" }.lastError)
+            assertNull(result.updatedSources.first { it.id == "b" }.lastError)
+        } finally {
+            server.shutdown()
+        }
+    }
+}

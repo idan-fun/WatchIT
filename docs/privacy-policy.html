@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Privacy Policy — WatchIT</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0a0f1a;
+      --surface: #121a2b;
+      --border: #253451;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      padding: 2rem 1rem 4rem;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 2rem;
+    }
+    h1, h2 { margin-top: 0; }
+    h2 { margin-top: 1.75rem; color: var(--accent); font-size: 1.15rem; }
+    p, li { color: #cbd5e1; }
+    a { color: var(--accent); }
+    .back { display: inline-block; margin-bottom: 1.25rem; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="back" href="./">&larr; Back to WatchIT</a>
+    <h1>WatchIT Privacy Policy</h1>
+    <p><strong>Effective date:</strong> December 26, 2026</p>
+
+    <h2>1. Local-First Design &amp; Zero Tracking</h2>
+    <p>WatchIT does not collect, sell, share, or transmit personal analytics, advertising identifiers, or usage telemetry. The app contains zero ads and zero third-party tracking SDKs.</p>
+
+    <h2>2. Data Stored on Your Device</h2>
+    <ul>
+      <li><strong>EPG Feed URLs:</strong> Any XMLTV EPG links you add are saved strictly on your device using Android DataStore Preferences so the app can refresh your guides.</li>
+      <li><strong>Watchlist &amp; Preferences:</strong> Bookmarked shows and genre preferences remain locally on your device to personalize today's TV recommendations.</li>
+    </ul>
+
+    <h2>3. Network Requests</h2>
+    <p>WatchIT only makes outbound HTTP/HTTPS requests to the XMLTV EPG URLs that you explicitly enable or add (plus any artwork URLs referenced inside those EPG feeds). If you choose to tap an optional <strong>Buy Me a Tea</strong> link, your browser opens <code>https://paypal.me/IdanDrinksTea</code> directly under PayPal's own privacy policy.</p>
+
+    <h2>4. Open Source</h2>
+    <p>WatchIT is open source. You can inspect the full source code at <a href="https://github.com/idan-fun/WatchIT" target="_blank" rel="noopener">github.com/idan-fun/WatchIT</a>.</p>
+  </main>
+</body>
+</html>
