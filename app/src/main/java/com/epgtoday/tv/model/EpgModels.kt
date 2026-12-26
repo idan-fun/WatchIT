@@ -30,6 +30,30 @@ data class EpgChannel(
     val sourceId: String = ""
 )
 
+data class ProgramAiring(
+    val programId: String,
+    val channelId: String,
+    val channelName: String,
+    val channelIconUrl: String? = null,
+    val startTime: Instant,
+    val endTime: Instant
+) {
+    val durationMinutes: Long
+        get() = Duration.between(startTime, endTime).toMinutes().coerceAtLeast(1)
+
+    fun localStart(zoneId: ZoneId): ZonedDateTime = startTime.atZone(zoneId)
+
+    fun localEnd(zoneId: ZoneId): ZonedDateTime = endTime.atZone(zoneId)
+
+    fun isAiringAt(now: Instant): Boolean = !now.isBefore(startTime) && now.isBefore(endTime)
+
+    fun hasEndedAt(now: Instant): Boolean = !now.isBefore(endTime)
+
+    fun minutesRemaining(now: Instant): Long = Duration.between(now, endTime).toMinutes().coerceAtLeast(0L)
+
+    fun minutesUntilStart(now: Instant): Long = Duration.between(now, startTime).toMinutes()
+}
+
 data class TvProgram(
     val id: String,
     val sourceId: String,
@@ -58,10 +82,28 @@ data class TvProgram(
     val directors: List<String> = emptyList(),
     val actors: List<String> = emptyList(),
     val isPremiere: Boolean = false,
-    val isNew: Boolean = false
+    val isNew: Boolean = false,
+    val airings: List<ProgramAiring> = emptyList()
 ) {
     val durationMinutes: Long
         get() = Duration.between(startTime, endTime).toMinutes().coerceAtLeast(1)
+
+    val allAirings: List<ProgramAiring>
+        get() = airings.ifEmpty {
+            listOf(
+                ProgramAiring(
+                    programId = id,
+                    channelId = channelId,
+                    channelName = channelName,
+                    channelIconUrl = channelIconUrl,
+                    startTime = startTime,
+                    endTime = endTime
+                )
+            )
+        }
+
+    val distinctChannelNames: List<String>
+        get() = allAirings.map { it.channelName }.distinct()
 
     companion object {
         fun combineExternalRating(imdbRating: Double?, rottenTomatoesScore: Int?): Double? {

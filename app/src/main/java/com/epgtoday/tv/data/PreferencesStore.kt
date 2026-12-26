@@ -60,6 +60,18 @@ class PreferencesStore(private val context: Context) {
         }
     }
 
+    suspend fun toggleBookmarkGroup(primaryId: String, groupIds: Set<String>) {
+        context.epgDataStore.edit { prefs ->
+            val current = prefs[KEY_BOOKMARKS] ?: emptySet()
+            val anySaved = primaryId in current || groupIds.any { it in current }
+            prefs[KEY_BOOKMARKS] = if (anySaved) {
+                current - groupIds - primaryId
+            } else {
+                current + primaryId
+            }
+        }
+    }
+
     suspend fun updatePreferredGenres(genres: Set<String>) {
         context.epgDataStore.edit { prefs ->
             prefs[KEY_PREFERRED_GENRES] = genres

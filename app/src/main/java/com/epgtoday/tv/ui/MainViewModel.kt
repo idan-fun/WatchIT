@@ -259,8 +259,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleBookmark(programId: String) {
+        val state = _uiState.value
+        val matched = state.selectedProgram?.takeIf {
+            it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
+        }
+            ?: state.bundle.filteredAndSorted.firstOrNull {
+                it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
+            }
+            ?: state.bundle.topRecommended.firstOrNull {
+                it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
+            }
+            ?: state.bookmarkedPrograms.firstOrNull {
+                it.program.id == programId || it.program.allAirings.any { a -> a.programId == programId }
+            }
+        val groupIds = matched?.program?.allAirings?.map { it.programId }?.toSet() ?: setOf(programId)
         viewModelScope.launch {
-            preferencesStore.toggleBookmark(programId)
+            preferencesStore.toggleBookmarkGroup(programId, groupIds)
         }
     }
 
@@ -591,20 +605,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val bookmarked = if (bookmarksSnapshot.isEmpty()) {
                 emptyList()
             } else {
-                val todayUnfiltered = engine.filterProgramsForToday(programsSnapshot, state.now, state.localZoneId)
-                todayUnfiltered
-                    .filter { it.id in bookmarksSnapshot }
+                val todayGrouped = engine.groupDuplicatePrograms(
+                    engine.filterProgramsForToday(programsSnapshot, state.now, state.localZoneId),
+                    state.now
+                )
+                todayGrouped
+                    .filter { engine.isProgramBookmarked(it, bookmarksSnapshot) }
                     .map { engine.scoreProgram(it, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot) }
                     .sortedBy { it.program.startTime }
             }
 
             val updatedSelected = state.selectedProgram?.let { current ->
-                bundle.filteredAndSorted.firstOrNull { it.program.id == current.program.id }
-                    ?: bookmarked.firstOrNull { it.program.id == current.program.id }
-                    ?: programsSnapshot.firstOrNull { it.id == current.program.id }?.let { fresh ->
-                        engine.scoreProgram(fresh, state.now, state.localZoneId, bookmarksSnapshot, genresSnapshot)
-                    }
-                    ?: current.copy(isBookmarked = current.program.id in bookmarksSnapshot)
+                val currentIds = current.program.allAirings.map { it.programId }.toSet() + current.program.id
+                fun matchesCurrent(rec: RecommendedProgram): Boolean =
+                    rec.program.id in currentIds || rec.program.allAirings.any { it.programId in currentIds }
+
+                bundle.filteredAndSorted.firstOrNull(::matchesCurrent)
+                    ?: bundle.topRecommended.firstOrNull(::matchesCurrent)
+                    ?: bookmarked.firstOrNull(::matchesCurrent)
+                    ?: current.copy(isBookmarked = engine.isProgramBookmarked(current.program, bookmarksSnapshot))
             }
 
             lastRecomputeEndMs = System.currentTimeMillis()

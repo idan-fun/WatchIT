@@ -7,7 +7,7 @@
 **WatchIT** is a universal single-APK Android application built with **Kotlin** and **Jetpack Compose for TV (`androidx.tv:tv-material`)** that runs seamlessly on **Google TV / Android TV** and **Android Phones & Tablets**.
 
 🌐 **Live Site & Interactive Demo:** https://idan-fun.github.io/WatchIT/  
-📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.1.0`, SHA-256: `4acd9f38c76d61b33bf00f9d42d00fc461db21ebb5937bc2580e677ede915823`)
+📦 **Universal APK Download:** [watchit-universal.apk](https://idan-fun.github.io/WatchIT/downloads/watchit-universal.apk) (`v1.1.1`, SHA-256: `652ba7a98e166e3976af4f0647c2324e0959f200eecd8f6c6d35ac84cf459ca8`)
 
 ## Key Features
 
@@ -17,11 +17,11 @@
 - **Multi-Source Streaming XMLTV EPG Parser**:
   - Add, edit inline, retry, enable/disable, remove, and refresh one or more XMLTV URLs (`.xml`, `.xml.gz`, and `.zip` auto-detected by magic bytes) concurrently.
   - Streams massive 250 MB+ / 500,000+ programme EPG feeds continuously with live download/channel/program progress, heap-aware memory-bounded retention (preserving A–Z channel diversity without `OutOfMemoryError`), instant Stop/cancellation, and non-blocking navigation.
-  - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates overlapping broadcasts keeping the richest metadata.
+  - Converts all XMLTV timezone offsets into your device's **local timezone**, normalizes star ratings (`x/10`, `x/5`, `x/100`), infers country/language from tags & channel IDs, isolates per-feed errors, and deduplicates repeated broadcasts across channels and times into a single entry listing all airings.
   - Ships with a built-in today-anchored demo feed so you can explore right away.
 - **Today's Recommendations Engine + Automatic IMDb & Rotten Tomatoes Scores**:
   - When an EPG feed omits `<star-rating>` tags, WatchIT automatically extracts inline IMDb/RT ratings and enriches unrated shows with **IMDb** and **Rotten Tomatoes** scores (cached locally with zero API key required, plus optional OMDb API key support).
-  - Ranks today's programs by program/IMDb/RT rating, local-time relevance (On Now, Starting Soon, Prime Time), premieres/new episodes, and Watchlist genre affinity.
+  - Ranks today's deduplicated programs by program/IMDb/RT rating, local-time relevance (On Now, Starting Soon, Prime Time), premieres/new episodes, and Watchlist genre affinity.
 - **Rich Filtering & Sorting**:
   - Filter by **Language**, **Country**, **Genre**, and **Local Time** (`All Today`, `On Now`, `Next 2 Hours`, `Morning`, `Afternoon`, `Prime Time`, `Late Night`, and adjustable `Custom Window` local hours), plus minimum rating and search.
   - Sort by **Recommended**, **Program Rating (High to Low / Low to High)**, or **Broadcast Time (Earliest / Latest)**.

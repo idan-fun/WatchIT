@@ -205,4 +205,110 @@ class RecommendationEngineTest {
         assertTrue(personalized.score > baseline.score)
         assertTrue(personalized.reasons.any { it.contains("Movie") })
     }
+
+    @Test
+    fun `deduplicates repeated shows across channels and times into one entry with combined airings`() {
+        val hboLive = TvProgram(
+            id = "hbo_13",
+            sourceId = "s1",
+            channelId = "HBO.us",
+            channelName = "HBO",
+            title = "Inception [HD]",
+            startTime = ZonedDateTime.of(today, LocalTime.of(13, 30), zone).toInstant(),
+            endTime = ZonedDateTime.of(today, LocalTime.of(15, 30), zone).toInstant(),
+            genres = listOf("Sci-Fi"),
+            language = "English",
+            languageCode = "en",
+            country = "United States",
+            countryCode = "US",
+            rating = null
+        )
+        val skyPrime = TvProgram(
+            id = "sky_20",
+            sourceId = "s1",
+            channelId = "Sky.uk",
+            channelName = "Sky Cinema",
+            title = "NEW: Inception (2010)",
+            description = "A thief enters dreams to plant an idea.",
+            startTime = ZonedDateTime.of(today, LocalTime.of(20, 0), zone).toInstant(),
+            endTime = ZonedDateTime.of(today, LocalTime.of(22, 0), zone).toInstant(),
+            genres = listOf("Movie", "Sci-Fi"),
+            language = "English",
+            languageCode = "en",
+            country = "United Kingdom",
+            countryCode = "GB",
+            rating = 8.8,
+            imdbRating = 8.8,
+            rottenTomatoesScore = 87,
+            ratingSource = "IMDb + RT",
+            releaseYear = 2010
+        )
+        val hboLate = TvProgram(
+            id = "hbo_22",
+            sourceId = "s1",
+            channelId = "HBO.us",
+            channelName = "HBO",
+            title = "Inception",
+            startTime = ZonedDateTime.of(today, LocalTime.of(22, 30), zone).toInstant(),
+            endTime = ZonedDateTime.of(today, LocalTime.of(23, 59), zone).toInstant(),
+            genres = listOf("Movie"),
+            language = "English",
+            languageCode = "en",
+            country = "United States",
+            countryCode = "US",
+            rating = null
+        )
+
+        val bundle = engine.buildTodayBundle(
+            allPrograms = listOf(hboLive, skyPrime, hboLate),
+            filterState = ProgramFilterState(),
+            now = now,
+            zoneId = zone
+        )
+
+        // Should collapse into ONE single entry across all shelves and results
+        assertEquals(1, bundle.totalTodayCount)
+        assertEquals(1, bundle.filteredAndSorted.size)
+        assertEquals(1, bundle.topRecommended.size)
+
+        val merged = bundle.filteredAndSorted.single().program
+        assertEquals(3, merged.allAirings.size)
+        // Primary airing should be the LIVE airing on HBO, followed by Sky Cinema 20:00, then HBO 22:30
+        assertEquals("HBO", merged.channelName)
+        assertEquals(listOf("HBO", "Sky Cinema"), merged.distinctChannelNames)
+        assertEquals(listOf("hbo_13", "sky_20", "hbo_22"), merged.allAirings.map { it.programId })
+        // Merged entry should inherit richest rating & description across duplicates
+        assertEquals(8.8, merged.rating!!, 0.01)
+        assertEquals(87, merged.rottenTomatoesScore)
+        assertEquals("A thief enters dreams to plant an idea.", merged.description)
+
+        // Prime Time filter should still match Inception via its 20:00 Sky Cinema airing!
+        val primeOnly = engine.buildTodayBundle(
+            allPrograms = listOf(hboLive, skyPrime, hboLate),
+            filterState = ProgramFilterState(timeFilter = LocalTimeFilter.EVENING),
+            now = now,
+            zoneId = zone
+        )
+        assertEquals(1, primeOnly.filteredAndSorted.size)
+        assertEquals("Sky Cinema", primeOnly.filteredAndSorted.single().program.channelName)
+        assertEquals(1, primeOnly.filteredAndSorted.single().program.allAirings.size)
+
+        // Searching by a secondary channel name should still match the merged entry
+        val bySecondaryChannel = engine.buildTodayBundle(
+            allPrograms = listOf(hboLive, skyPrime, hboLate),
+            filterState = ProgramFilterState(searchQuery = "Sky Cinema"),
+            now = now,
+            zoneId = zone
+        )
+        assertEquals(1, bySecondaryChannel.filteredAndSorted.size)
+    }
+
+    @Test
+    fun `keeps same-title remakes with different explicit release years separate`() {
+        val dune1984 = programAt("d84", "Dune", startHour = 18).copy(releaseYear = 1984)
+        val dune2021 = programAt("d21", "Dune", startHour = 20).copy(releaseYear = 2021)
+
+        val grouped = engine.groupDuplicatePrograms(listOf(dune1984, dune2021), now)
+        assertEquals(2, grouped.size)
+    }
 }

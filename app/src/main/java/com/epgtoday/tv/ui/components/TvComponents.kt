@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.epgtoday.tv.model.ProgramAiring
 import com.epgtoday.tv.model.RecommendedProgram
 import com.epgtoday.tv.model.TvProgram
 import com.epgtoday.tv.ui.LocalAdaptiveLayout
@@ -59,6 +60,33 @@ fun formatTimeRange(program: TvProgram, zoneId: ZoneId): String {
     val start = TIME_FMT.format(program.localStart(zoneId))
     val end = TIME_FMT.format(program.localEnd(zoneId))
     return "$start – $end"
+}
+
+fun formatAiringTimeRange(airing: ProgramAiring, zoneId: ZoneId): String {
+    val start = TIME_FMT.format(airing.localStart(zoneId))
+    val end = TIME_FMT.format(airing.localEnd(zoneId))
+    return "$start – $end"
+}
+
+fun formatCompactAiringsSummary(
+    airings: List<ProgramAiring>,
+    zoneId: ZoneId,
+    maxVisible: Int = 3
+): String {
+    if (airings.isEmpty()) return ""
+    val distinctChannels = airings.map { it.channelName }.distinct()
+    if (distinctChannels.size == 1) {
+        val shown = airings.take(maxVisible + 1).map { TIME_FMT.format(it.localStart(zoneId)) }
+        val extra = airings.size - shown.size
+        val suffix = if (extra > 0) " +$extra more" else ""
+        return "${distinctChannels.first()}: ${shown.joinToString(", ")}$suffix"
+    }
+    val shown = airings.take(maxVisible).map { airing ->
+        "${airing.channelName} ${TIME_FMT.format(airing.localStart(zoneId))}"
+    }
+    val extra = airings.size - shown.size
+    val suffix = if (extra > 0) " • +$extra more" else ""
+    return shown.joinToString(" • ") + suffix
 }
 
 fun genreGradient(genres: List<String>, seed: String): List<Color> {
@@ -141,11 +169,13 @@ fun ProgramCard(
     val isLive = program.isAiringAt(now)
     val isEnded = program.hasEndedAt(now)
     val gradientColors = genreGradient(program.genres, program.title)
+    val airings = program.allAirings
+    val distinctChannels = program.distinctChannelNames
 
     val sizeModifier = if (cardWidth != null) {
-        modifier.width(cardWidth).height(216.dp)
+        modifier.width(cardWidth).height(234.dp)
     } else {
-        modifier.fillMaxWidth().height(216.dp)
+        modifier.fillMaxWidth().height(234.dp)
     }
 
     UniversalClickableSurface(
@@ -187,6 +217,11 @@ fun ProgramCard(
                 }
 
                 // Channel pill (top-left)
+                val channelBadgeText = if (distinctChannels.size > 1) {
+                    "${program.channelName} +${distinctChannels.size - 1} ch"
+                } else {
+                    program.channelName
+                }
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -204,7 +239,7 @@ fun ProgramCard(
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
-                        text = program.channelName,
+                        text = channelBadgeText,
                         color = TvPalette.TextPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -336,12 +371,24 @@ fun ProgramCard(
                             text = formatTimeRange(program, zoneId),
                             color = TvPalette.Accent,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                         Text(
-                            text = "• ${program.durationMinutes}m",
-                            color = TvPalette.TextMuted,
-                            fontSize = 12.sp
+                            text = if (airings.size > 1) "• ${airings.size} times" else "• ${program.durationMinutes}m",
+                            color = if (airings.size > 1) TvPalette.Gold else TvPalette.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = if (airings.size > 1) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1
+                        )
+                    }
+                    if (airings.size > 1) {
+                        Text(
+                            text = formatCompactAiringsSummary(airings, zoneId, maxVisible = 3),
+                            color = TvPalette.TextSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -424,6 +471,8 @@ fun HeroSpotlightBanner(
                 .align(Alignment.CenterStart),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            val heroAirings = program.allAirings
+            val heroChannels = program.distinctChannelNames
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -431,6 +480,14 @@ fun HeroSpotlightBanner(
                 StatusPill("TOP PICK TODAY • ${recommended.score.toInt()}% MATCH", TvPalette.Accent)
                 if (program.isAiringAt(now)) {
                     StatusPill("LIVE NOW", TvPalette.LiveGreen)
+                }
+                if (heroAirings.size > 1) {
+                    val countLabel = if (heroChannels.size > 1) {
+                        "${heroAirings.size} AIRINGS • ${heroChannels.size} CHANNELS"
+                    } else {
+                        "${heroAirings.size} AIRINGS TODAY"
+                    }
+                    StatusPill(countLabel, TvPalette.AccentDark)
                 }
                 if (program.imdbRating != null || program.rottenTomatoesScore != null) {
                     program.imdbRating?.let { imdb ->
@@ -472,6 +529,17 @@ fun HeroSpotlightBanner(
                 maxLines = if (adaptive.isCompactPhone) 2 else 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (heroAirings.size > 1) {
+                Text(
+                    text = "Times & Channels: ${formatCompactAiringsSummary(heroAirings, zoneId, maxVisible = 4)}",
+                    color = TvPalette.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
 
             if (!program.description.isNullOrBlank()) {
                 Text(
@@ -516,6 +584,8 @@ fun ProgramDetailOverlay(
     val adaptive = LocalAdaptiveLayout.current
     val program = recommended.program
     val gradient = genreGradient(program.genres, program.title)
+    val airings = program.allAirings
+    val distinctChannels = program.distinctChannelNames
 
     Box(
         modifier = Modifier
@@ -604,11 +674,76 @@ fun ProgramDetailOverlay(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DetailMetaColumn("Channel", program.channelName)
-                DetailMetaColumn("Local Time", "${formatTimeRange(program, zoneId)} (${program.durationMinutes}m)")
+                DetailMetaColumn(
+                    label = if (distinctChannels.size > 1) "Channels (${distinctChannels.size})" else "Channel",
+                    value = distinctChannels.joinToString(", ")
+                )
+                DetailMetaColumn(
+                    label = if (airings.size > 1) "Next / Primary Time" else "Local Time",
+                    value = "${formatTimeRange(program, zoneId)} (${program.durationMinutes}m)"
+                )
                 DetailMetaColumn("Language", program.language)
                 DetailMetaColumn("Country", program.country)
                 DetailMetaColumn("Genres", program.genres.joinToString(", "))
+            }
+
+            // Full list of broadcast times & channels when airing multiple times or on multiple channels
+            if (airings.size > 1) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(TvPalette.Canvas.copy(alpha = 0.65f))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "ALL BROADCAST TIMES & CHANNELS TODAY (${airings.size})",
+                        color = TvPalette.Accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        airings.forEach { airing ->
+                            val airingLive = airing.isAiringAt(now)
+                            val airingEnded = airing.hasEndedAt(now)
+                            val dotColor = when {
+                                airingLive -> TvPalette.LiveGreen
+                                airingEnded -> TvPalette.TextMuted
+                                else -> TvPalette.Accent
+                            }
+                            val statusSuffix = when {
+                                airingLive -> " • LIVE (${airing.minutesRemaining(now)}m left)"
+                                airingEnded -> " • Ended"
+                                else -> ""
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(TvPalette.SurfaceElevated)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Text(
+                                    text = "${airing.channelName}  •  ${formatAiringTimeRange(airing, zoneId)}$statusSuffix",
+                                    color = if (airingEnded) TvPalette.TextMuted else TvPalette.TextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (airingLive) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (recommended.reasons.isNotEmpty()) {
